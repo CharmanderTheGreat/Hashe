@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../core/notifications/notification_service.dart';
 import '../../core/theme/app_theme.dart';
@@ -21,21 +23,55 @@ class _NoteController extends TextEditingController {
   }) {
     final lines = text.split('\n');
     final spans = <InlineSpan>[];
+    // Extra space above the first line when the text switches between
+    // checklist lines and plain lines. Only the first character carries the
+    // taller line height, so wrapped lines keep the normal spacing.
+    final gap = TextStyle(height: (style?.height ?? 1.25) + 0.7);
+    bool? prevCheck;
+    var prevEmpty = true;
     for (var i = 0; i < lines.length; i++) {
       final line = lines[i];
       final nl = i < lines.length - 1 ? '\n' : '';
       final m = _token.firstMatch(line);
+      final isCheck = m != null;
+      final transition = i > 0 &&
+          !prevEmpty &&
+          line.isNotEmpty &&
+          prevCheck != null &&
+          prevCheck != isCheck;
+      prevCheck = isCheck;
+      prevEmpty = line.trim().isEmpty ||
+          (m != null && line.substring(m.end).trim().isEmpty);
+
       if (m == null) {
-        spans.add(TextSpan(text: line + nl));
+        if (transition) {
+          final first = String.fromCharCode(line.runes.first);
+          spans.add(TextSpan(text: first, style: gap));
+          spans.add(TextSpan(text: line.substring(first.length) + nl));
+        } else {
+          spans.add(TextSpan(text: line + nl));
+        }
         continue;
       }
       final done = m.group(1) == 'x';
-      spans.add(
-        TextSpan(
-          text: m.group(0),
-          style: TextStyle(color: done ? Palette.green : Palette.dim),
-        ),
-      );
+      final boxColor = done ? Palette.green : Palette.dim;
+      final tok = m.group(0)!;
+      if (transition) {
+        spans.add(
+          TextSpan(
+            text: tok[0],
+            style: gap.copyWith(color: boxColor),
+          ),
+        );
+        spans.add(
+          TextSpan(
+            text: tok.substring(1),
+            style: TextStyle(color: boxColor),
+          ),
+        );
+      } else {
+        spans.add(TextSpan(text: tok, style: TextStyle(color: boxColor)));
+      }
       spans.add(
         TextSpan(
           text: line.substring(m.end) + nl,
@@ -67,6 +103,13 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
   final _body = _NoteController();
   final _bodyFocus = FocusNode();
   final _undo = UndoHistoryController();
+  final _titleFocus = FocusNode();
+
+  // Pinch to zoom, remembered between sessions.
+  double _fs = 15;
+  final _ptrs = <int, Offset>{};
+  double _zoomStartDist = 0;
+  double _zoomStartSize = 15;
   bool _loaded = false;
   String _prev = '';
 
@@ -83,6 +126,55 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
   void initState() {
     super.initState();
     _db = ref.read(databaseProvider);
+    _bodyFocus.addListener(() {
+      if (mounted) setState(() {});
+    });
+    _loadZoom();
+  }
+
+  Future<File> _zoomFile() async {
+    final dir = await getApplicationSupportDirectory();
+    return File('${dir.path}/editor_font_size.txt');
+  }
+
+  Future<void> _loadZoom() async {
+    try {
+      final f = await _zoomFile();
+      if (!await f.exists()) return;
+      final v = double.tryParse((await f.readAsString()).trim());
+      if (v != null && mounted) setState(() => _fs = v.clamp(10.0, 40.0));
+    } catch (_) {}
+  }
+
+  Future<void> _saveZoom() async {
+    try {
+      await (await _zoomFile()).writeAsString(_fs.toStringAsFixed(1));
+    } catch (_) {}
+  }
+
+  void _ptrDown(PointerDownEvent e) {
+    _ptrs[e.pointer] = e.position;
+    if (_ptrs.length == 2) {
+      final p = _ptrs.values.toList();
+      _zoomStartDist = (p[0] - p[1]).distance;
+      _zoomStartSize = _fs;
+    }
+  }
+
+  void _ptrMove(PointerMoveEvent e) {
+    if (!_ptrs.containsKey(e.pointer)) return;
+    _ptrs[e.pointer] = e.position;
+    if (_ptrs.length == 2 && _zoomStartDist > 0) {
+      final p = _ptrs.values.toList();
+      final d = (p[0] - p[1]).distance;
+      setState(() => _fs = (_zoomStartSize * d / _zoomStartDist).clamp(10.0, 40.0));
+    }
+  }
+
+  void _ptrUp(PointerEvent e) {
+    final wasTwo = _ptrs.length == 2;
+    _ptrs.remove(e.pointer);
+    if (wasTwo) _saveZoom();
   }
 
   // ---------- saving ----------
@@ -152,6 +244,7 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
     _title.dispose();
     _body.dispose();
     _bodyFocus.dispose();
+    _titleFocus.dispose();
     _undo.dispose();
     super.dispose();
   }
@@ -366,6 +459,8 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
       _loaded = true;
     }
     final note = data.note;
+    final keyboardUp = MediaQuery.of(context).viewInsets.bottom > 0;
+    final collapsed = keyboardUp && _bodyFocus.hasFocus;
 
     return PopScope(
       onPopInvokedWithResult: (didPop, _) async {
@@ -443,10 +538,35 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (collapsed)
+              InkWell(
+                onTap: () {
+                  _bodyFocus.unfocus();
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) _titleFocus.requestFocus();
+                  });
+                },
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+                  child: Text(
+                    _title.text.isEmpty ? 'untitled' : _title.text,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: Palette.dim,
+                    ),
+                  ),
+                ),
+              )
+            else ...[
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
               child: TextField(
                 controller: _title,
+                focusNode: _titleFocus,
                 autofocus: widget.isNew,
                 keyboardType: TextInputType.text,
                 textInputAction: TextInputAction.next,
@@ -495,9 +615,16 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
               ),
             ),
             const SizedBox(height: 4),
+            ],
             const Divider(height: 1),
             Expanded(
-              child: TextField(
+              child: Listener(
+                behavior: HitTestBehavior.translucent,
+                onPointerDown: _ptrDown,
+                onPointerMove: _ptrMove,
+                onPointerUp: _ptrUp,
+                onPointerCancel: _ptrUp,
+                child: TextField(
                 controller: _body,
                 focusNode: _bodyFocus,
                 undoController: _undo,
@@ -508,15 +635,9 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
                 minLines: null,
                 textAlignVertical: TextAlignVertical.top,
                 scrollPadding: const EdgeInsets.only(bottom: 120),
-                strutStyle: const StrutStyle(
+                style: TextStyle(
                   fontFamily: 'monospace',
-                  fontSize: 15,
-                  height: 1.25,
-                  forceStrutHeight: true,
-                ),
-                style: const TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 15,
+                  fontSize: _fs,
                   height: 1.25,
                   color: Palette.text,
                 ),
@@ -526,10 +647,11 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
-                  contentPadding: EdgeInsets.fromLTRB(16, 10, 16, 320),
+                  contentPadding: EdgeInsets.fromLTRB(16, 10, 16, 160),
                 ),
                 onChanged: _onChanged,
                 onTap: _onTap,
+                ),
               ),
             ),
           ],
