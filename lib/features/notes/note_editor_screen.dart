@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/notifications/notification_service.dart';
 import '../../core/theme/app_theme.dart';
@@ -11,6 +13,48 @@ import '../../data/providers.dart';
 
 /// A checklist line starts with "[ ] " or "[x] ". Everything else is plain text.
 final _token = RegExp(r'^\[( |x)\] ');
+
+// ---- tables: rows start with '|' and are kept aligned automatically ----
+
+final _sepCell = RegExp(r'^:?-+:?$');
+
+List<String> _cells(String line) {
+  var s = line.trim();
+  if (s.startsWith('|')) s = s.substring(1);
+  if (s.endsWith('|')) s = s.substring(0, s.length - 1);
+  return s.split('|').map((c) => c.trim()).toList();
+}
+
+bool _sepCells(List<String> c) {
+  final f = c.where((x) => x.isNotEmpty);
+  return f.isNotEmpty && f.every(_sepCell.hasMatch);
+}
+
+bool _isSepRow(String line) => _sepCells(_cells(line));
+
+List<String> _alignTable(List<String> rows) {
+  final cells = rows.map(_cells).toList();
+  final seps = cells.map(_sepCells).toList();
+  final cols = cells.map((c) => c.length).reduce(math.max);
+  for (final c in cells) {
+    while (c.length < cols) {
+      c.add('');
+    }
+  }
+  final widths = [
+    for (var j = 0; j < cols; j++)
+      math.max(3, cells.map((c) => c[j].runes.length).reduce(math.max)),
+  ];
+  return [
+    for (var r = 0; r < cells.length; r++)
+      '| ${[
+        for (var j = 0; j < cols; j++)
+          seps[r]
+              ? '-' * widths[j]
+              : cells[r][j] + ' ' * (widths[j] - cells[r][j].runes.length),
+      ].join(' | ')} |',
+  ];
+}
 
 /// Draws checklist boxes, headings, lists and inline formatting in colour,
 /// without changing the text itself (selecting, copying and pasting behave
@@ -118,7 +162,37 @@ class _NoteController extends TextEditingController {
       }
 
       final hm = m == null ? _h.firstMatch(rest) : null;
-      if (hm != null) {
+      if (m == null && rest.startsWith('|')) {
+        final header = i == 0 || !lines[i - 1].startsWith('|');
+        final sep = _isSepRow(rest);
+        const hdr = TextStyle(
+          fontWeight: FontWeight.bold,
+          backgroundColor: Palette.surface,
+        );
+        final parts = rest.split('|');
+        for (var k = 0; k < parts.length; k++) {
+          if (k > 0) {
+            sp.add(TextSpan(
+              text: '|',
+              style: header
+                  ? const TextStyle(
+                      color: Palette.dim,
+                      backgroundColor: Palette.surface,
+                    )
+                  : const TextStyle(color: Palette.dim),
+            ));
+          }
+          final cell = parts[k];
+          if (cell.isEmpty) continue;
+          if (sep) {
+            sp.add(TextSpan(text: cell, style: const TextStyle(color: Palette.dim)));
+          } else {
+            for (final x in _inlineSpans(cell)) {
+              sp.add(header ? _styled(x, hdr) : x);
+            }
+          }
+        }
+      } else if (hm != null) {
         final scale = const [1.0, 1.6, 1.35, 1.15][hm.group(1)!.length];
         final big = TextStyle(
           fontSize: baseSize * scale,
@@ -385,6 +459,19 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
         text = '${text.substring(0, p + 1)}[ ] ${text.substring(p + 1)}';
         cursor = p + 1 + 4;
         changed = true;
+      } else if (prevLine.startsWith('|') &&
+          text.substring(p + 1, _lineEnd(text, p + 1)).isEmpty) {
+        final cols = _cells(prevLine).length;
+        if (_cells(prevLine).every((c) => c.isEmpty)) {
+          // Enter on an empty row ends the table.
+          text = text.substring(0, ls) + text.substring(p + 1);
+          cursor = ls;
+        } else {
+          final row = '|${'  |' * cols}';
+          text = '${text.substring(0, p + 1)}$row${text.substring(p + 1)}';
+          cursor = p + 1 + 2;
+        }
+        changed = true;
       } else {
         final bm = RegExp(r'^(- |(\d+)\. )').firstMatch(prevLine);
         if (bm != null) {
@@ -434,24 +521,125 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
       }
     }
 
+    final tf = _alignTableAt(text, cursor);
+    if (tf != null) {
+      text = tf.$1;
+      cursor = tf.$2;
+      changed = true;
+    }
+
     if (changed) _apply(text, cursor);
     _prev = text;
     _markDirty();
   }
 
-  /// Tapping the "[ ]" of a line ticks it.
+  /// Re-aligns the table the cursor is in and keeps the cursor in the same
+  /// cell at the same spot.
+  (String, int)? _alignTableAt(String text, int cursor) {
+    final lines = text.split('\n');
+    var pos = 0, li = 0;
+    for (; li < lines.length; li++) {
+      final end = pos + lines[li].length;
+      if (cursor <= end) break;
+      pos = end + 1;
+    }
+    if (li >= lines.length || !lines[li].startsWith('|')) return null;
+    var a = li, b = li;
+    while (a > 0 && lines[a - 1].startsWith('|')) {
+      a--;
+    }
+    while (b < lines.length - 1 && lines[b + 1].startsWith('|')) {
+      b++;
+    }
+    final block = lines.sublist(a, b + 1);
+    final aligned = _alignTable(block);
+    var same = true;
+    for (var i = 0; i < block.length; i++) {
+      if (block[i] != aligned[i]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return null;
+
+    final line = lines[li];
+    final c = (cursor - pos).clamp(0, line.length);
+    var k = -1, pipePos = 0;
+    for (var i = 0; i < c; i++) {
+      if (line[i] == '|') {
+        k++;
+        pipePos = i;
+      }
+    }
+    var newPos = 0;
+    for (var i = 0; i < li; i++) {
+      newPos += (i >= a ? aligned[i - a] : lines[i]).length + 1;
+    }
+    final newLine = aligned[li - a];
+    var newCursor = newPos;
+    if (k >= 0) {
+      final nextPipe = line.indexOf('|', pipePos + 1);
+      final raw = line.substring(pipePos + 1, nextPipe < 0 ? line.length : nextPipe);
+      final lead = raw.length - raw.trimLeft().length;
+      final within = (c - (pipePos + 1) - lead).clamp(0, raw.trim().length);
+      var seen = -1, np = -1;
+      for (var i = 0; i < newLine.length; i++) {
+        if (newLine[i] == '|' && ++seen == k) {
+          np = i;
+          break;
+        }
+      }
+      newCursor = np < 0 ? newPos + newLine.length : newPos + np + 2 + within;
+    }
+    final out = [
+      ...lines.sublist(0, a),
+      ...aligned,
+      ...lines.sublist(b + 1),
+    ].join('\n');
+    return (out, newCursor);
+  }
+
+  /// Tapping the "[ ]" of a line ticks it; tapping a link's label opens it.
   void _onTap() {
     final t = _body.text;
     final off = _body.selection.baseOffset;
     if (off < 0) return;
     final ls = _lineStart(t, off);
-    final m = _token.firstMatch(t.substring(ls, _lineEnd(t, ls)));
-    if (m == null || off > ls + 3) return;
-    final done = m.group(1) == 'x';
-    final next = '${t.substring(0, ls + 1)}${done ? ' ' : 'x'}${t.substring(ls + 2)}';
-    _apply(next, ls + 4);
-    _prev = next;
-    _markDirty();
+    final line = t.substring(ls, _lineEnd(t, ls));
+
+    final m = _token.firstMatch(line);
+    if (m != null && off <= ls + 3) {
+      final done = m.group(1) == 'x';
+      final next =
+          '${t.substring(0, ls + 1)}${done ? ' ' : 'x'}${t.substring(ls + 2)}';
+      _apply(next, ls + 4);
+      _prev = next;
+      _markDirty();
+      return;
+    }
+
+    for (final lm in RegExp(r'\[(.+?)\]\((.+?)\)').allMatches(line)) {
+      final a = ls + lm.start + 1;
+      final b = a + lm.group(1)!.length;
+      if (off > a && off < b) {
+        _openLink(lm.group(2)!);
+        return;
+      }
+    }
+  }
+
+  Future<void> _openLink(String url) async {
+    var u = url.trim();
+    if (!RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*:').hasMatch(u)) u = 'https://$u';
+    try {
+      final ok = await launchUrl(
+        Uri.parse(u),
+        mode: LaunchMode.externalApplication,
+      );
+      if (!ok) _toast('cannot open link');
+    } catch (_) {
+      _toast('cannot open link');
+    }
   }
 
   Future<void> _confirmDelete() async {
@@ -650,12 +838,11 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
     final ls = _lineStart(t, at);
     final le = _lineEnd(t, at);
     final lineEmpty = t.substring(ls, le).trim().isEmpty;
-    String row(String cell) => '| ${List.filled(cols, cell).join(' | ')} |';
-    final tbl = [
-      row('col'),
-      row('---'),
-      for (var r = 1; r < rows; r++) row('   '),
-    ].join('\n');
+    final tbl = _alignTable([
+      '| ${List.generate(cols, (j) => 'col ${j + 1}').join(' | ')} |',
+      '| ${List.filled(cols, '---').join(' | ')} |',
+      for (var r = 1; r < rows; r++) '| ${List.filled(cols, '').join(' | ')} |',
+    ]).join('\n');
     final insertAt = lineEmpty ? ls : le;
     final text = lineEmpty
         ? t.substring(0, ls) + tbl + t.substring(le)
@@ -663,7 +850,7 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
     final start = insertAt + (lineEmpty ? 0 : 1);
     _set(
       text,
-      TextSelection(baseOffset: start + 2, extentOffset: start + 5),
+      TextSelection(baseOffset: start + 2, extentOffset: start + 7),
     );
   }
 
