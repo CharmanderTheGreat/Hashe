@@ -12,77 +12,162 @@ import '../../data/providers.dart';
 /// A checklist line starts with "[ ] " or "[x] ". Everything else is plain text.
 final _token = RegExp(r'^\[( |x)\] ');
 
-/// Draws the checklist prefix and done lines in colour, without changing
-/// the text itself (so selecting, copying and pasting behave like any text).
+/// Draws checklist boxes, headings, lists and inline formatting in colour,
+/// without changing the text itself (selecting, copying and pasting behave
+/// like any plain text). Formatting is markdown-like:
+/// # heading, - bullet, 1. numbered, **bold**, *italic*, ~~strike~~,
+/// [text](url), | table | rows |.
 class _NoteController extends TextEditingController {
+  static final _h = RegExp(r'^(#{1,3}) ');
+  static final _li = RegExp(r'^(- |\d+\. )');
+  static final _inline =
+      RegExp(r'\*\*(.+?)\*\*|~~(.+?)~~|\*(.+?)\*|\[(.+?)\]\((.+?)\)');
+  static const _dim = TextStyle(color: Palette.dim);
+  static const _link = Color(0xFF58A6FF);
+
+  List<TextSpan> _inlineSpans(String s) {
+    final out = <TextSpan>[];
+    var i = 0;
+    for (final m in _inline.allMatches(s)) {
+      if (m.start > i) out.add(TextSpan(text: s.substring(i, m.start)));
+      if (m.group(1) != null) {
+        out
+          ..add(const TextSpan(text: '**', style: _dim))
+          ..add(TextSpan(
+            text: m.group(1),
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ))
+          ..add(const TextSpan(text: '**', style: _dim));
+      } else if (m.group(2) != null) {
+        out
+          ..add(const TextSpan(text: '~~', style: _dim))
+          ..add(TextSpan(
+            text: m.group(2),
+            style: const TextStyle(decoration: TextDecoration.lineThrough),
+          ))
+          ..add(const TextSpan(text: '~~', style: _dim));
+      } else if (m.group(3) != null) {
+        out
+          ..add(const TextSpan(text: '*', style: _dim))
+          ..add(TextSpan(
+            text: m.group(3),
+            style: const TextStyle(fontStyle: FontStyle.italic),
+          ))
+          ..add(const TextSpan(text: '*', style: _dim));
+      } else {
+        out
+          ..add(const TextSpan(text: '[', style: _dim))
+          ..add(TextSpan(
+            text: m.group(4),
+            style: const TextStyle(
+              color: _link,
+              decoration: TextDecoration.underline,
+            ),
+          ))
+          ..add(TextSpan(text: '](${m.group(5)})', style: _dim));
+      }
+      i = m.end;
+    }
+    if (i < s.length) out.add(TextSpan(text: s.substring(i)));
+    return out;
+  }
+
+  TextSpan _styled(TextSpan s, TextStyle extra) => TextSpan(
+        text: s.text,
+        style: (s.style ?? const TextStyle()).merge(extra),
+      );
+
   @override
   TextSpan buildTextSpan({
     required BuildContext context,
     TextStyle? style,
     required bool withComposing,
   }) {
-    final lines = text.split('\n');
-    final spans = <InlineSpan>[];
+    final baseSize = style?.fontSize ?? 15;
+    final baseHeight = style?.height ?? 1.25;
     // Extra space above the first line when the text switches between
     // checklist lines and plain lines. Only the first character carries the
     // taller line height, so wrapped lines keep the normal spacing.
-    final gap = TextStyle(height: (style?.height ?? 1.25) + 0.7);
+    final gap = TextStyle(height: baseHeight + 0.7);
+    final lines = text.split('\n');
+    final spans = <InlineSpan>[];
     bool? prevCheck;
     var prevEmpty = true;
+
     for (var i = 0; i < lines.length; i++) {
       final line = lines[i];
       final nl = i < lines.length - 1 ? '\n' : '';
       final m = _token.firstMatch(line);
       final isCheck = m != null;
+      final rest = m == null ? line : line.substring(m.end);
       final transition = i > 0 &&
           !prevEmpty &&
           line.isNotEmpty &&
           prevCheck != null &&
           prevCheck != isCheck;
       prevCheck = isCheck;
-      prevEmpty = line.trim().isEmpty ||
-          (m != null && line.substring(m.end).trim().isEmpty);
+      prevEmpty = rest.trim().isEmpty;
 
-      if (m == null) {
-        if (transition) {
-          final first = String.fromCharCode(line.runes.first);
-          spans.add(TextSpan(text: first, style: gap));
-          spans.add(TextSpan(text: line.substring(first.length) + nl));
-        } else {
-          spans.add(TextSpan(text: line + nl));
+      final done = m?.group(1) == 'x';
+      var sp = <TextSpan>[];
+      if (m != null) {
+        sp.add(TextSpan(
+          text: m.group(0),
+          style: TextStyle(color: done ? Palette.green : Palette.dim),
+        ));
+      }
+
+      final hm = m == null ? _h.firstMatch(rest) : null;
+      if (hm != null) {
+        final scale = const [1.0, 1.6, 1.35, 1.15][hm.group(1)!.length];
+        final big = TextStyle(
+          fontSize: baseSize * scale,
+          fontWeight: FontWeight.bold,
+        );
+        sp.add(TextSpan(
+          text: hm.group(0),
+          style: big.merge(const TextStyle(color: Palette.dim)),
+        ));
+        for (final x in _inlineSpans(rest.substring(hm.end))) {
+          sp.add(_styled(x, big));
         }
-        continue;
-      }
-      final done = m.group(1) == 'x';
-      final boxColor = done ? Palette.green : Palette.dim;
-      final tok = m.group(0)!;
-      if (transition) {
-        spans.add(
-          TextSpan(
-            text: tok[0],
-            style: gap.copyWith(color: boxColor),
-          ),
-        );
-        spans.add(
-          TextSpan(
-            text: tok.substring(1),
-            style: TextStyle(color: boxColor),
-          ),
-        );
       } else {
-        spans.add(TextSpan(text: tok, style: TextStyle(color: boxColor)));
+        var body = rest;
+        final lm = m == null ? _li.firstMatch(rest) : null;
+        if (lm != null) {
+          sp.add(TextSpan(
+            text: lm.group(0),
+            style: const TextStyle(color: Palette.green),
+          ));
+          body = rest.substring(lm.end);
+        }
+        final inl = _inlineSpans(body);
+        if (done) {
+          const d = TextStyle(
+            color: Palette.dim,
+            decoration: TextDecoration.lineThrough,
+          );
+          for (final x in inl) {
+            sp.add(_styled(x, d));
+          }
+        } else {
+          sp.addAll(inl);
+        }
       }
-      spans.add(
-        TextSpan(
-          text: line.substring(m.end) + nl,
-          style: done
-              ? const TextStyle(
-                  color: Palette.dim,
-                  decoration: TextDecoration.lineThrough,
-                )
-              : null,
-        ),
-      );
+
+      if (transition && sp.isNotEmpty && (sp.first.text ?? '').isNotEmpty) {
+        final first = sp.first;
+        final t = first.text!;
+        final r = String.fromCharCode(t.runes.first);
+        sp = [
+          TextSpan(text: r, style: (first.style ?? const TextStyle()).merge(gap)),
+          if (t.length > r.length)
+            TextSpan(text: t.substring(r.length), style: first.style),
+          ...sp.skip(1),
+        ];
+      }
+      spans.addAll(sp);
+      if (nl.isNotEmpty) spans.add(TextSpan(text: nl));
     }
     return TextSpan(style: style, children: spans);
   }
@@ -104,6 +189,8 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
   final _bodyFocus = FocusNode();
   final _undo = UndoHistoryController();
   final _titleFocus = FocusNode();
+  bool _spell = true;
+  bool _menuOpen = false;
 
   // Pinch to zoom, remembered between sessions.
   double _fs = 15;
@@ -142,7 +229,7 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
       final f = await _zoomFile();
       if (!await f.exists()) return;
       final v = double.tryParse((await f.readAsString()).trim());
-      if (v != null && mounted) setState(() => _fs = v.clamp(10.0, 40.0));
+      if (v != null && mounted) setState(() => _fs = v.clamp(2.0, 80.0));
     } catch (_) {}
   }
 
@@ -167,7 +254,7 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
     if (_ptrs.length == 2 && _zoomStartDist > 0) {
       final p = _ptrs.values.toList();
       final d = (p[0] - p[1]).distance;
-      setState(() => _fs = (_zoomStartSize * d / _zoomStartDist).clamp(10.0, 40.0));
+      setState(() => _fs = (_zoomStartSize * d / _zoomStartDist).clamp(2.0, 80.0));
     }
   }
 
@@ -293,10 +380,26 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
     if (removed.isEmpty && added == '\n') {
       // Enter on a checklist line: the next line is a checklist line too.
       final ls = _lineStart(text, p);
-      if (_token.hasMatch(text.substring(ls, p))) {
+      final prevLine = text.substring(ls, p);
+      if (_token.hasMatch(prevLine)) {
         text = '${text.substring(0, p + 1)}[ ] ${text.substring(p + 1)}';
         cursor = p + 1 + 4;
         changed = true;
+      } else {
+        final bm = RegExp(r'^(- |(\d+)\. )').firstMatch(prevLine);
+        if (bm != null) {
+          if (prevLine.substring(bm.end).trim().isEmpty) {
+            // Enter on an empty bullet ends the list.
+            text = text.substring(0, ls) + text.substring(p + 1);
+            cursor = ls;
+          } else {
+            final n = bm.group(2);
+            final mk = n == null ? '- ' : '${int.parse(n) + 1}. ';
+            text = '${text.substring(0, p + 1)}$mk${text.substring(p + 1)}';
+            cursor = p + 1 + mk.length;
+          }
+          changed = true;
+        }
       }
     } else if (removed.isEmpty && added == ' ') {
       // A single space on an empty line turns it into a checklist line.
@@ -439,6 +542,281 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
     await ref.read(databaseProvider).setReminder(note.id, null);
   }
 
+
+
+  // ---------- formatting toolbar ----------
+
+  void _set(String text, TextSelection sel) {
+    _body.value = TextEditingValue(text: text, selection: sel);
+    _prev = text;
+    _markDirty();
+    _bodyFocus.requestFocus();
+  }
+
+  void _wrap(String m) {
+    final t = _body.text;
+    final sel = _body.selection;
+    if (!sel.isValid) return;
+    final a = sel.start, b = sel.end;
+    if (a == b) {
+      _set(
+        '${t.substring(0, a)}$m$m${t.substring(a)}',
+        TextSelection.collapsed(offset: a + m.length),
+      );
+      return;
+    }
+    final inner = t.substring(a, b);
+    final ml = m.length;
+    final wrapped = a >= ml && t.startsWith(m, a - ml) && t.startsWith(m, b);
+    final doubled = ml == 1 &&
+        wrapped &&
+        ((a >= 2 && t[a - 2] == m) || (b + 1 < t.length && t[b + 1] == m));
+    if (wrapped && !doubled) {
+      _set(
+        t.substring(0, a - ml) + inner + t.substring(b + ml),
+        TextSelection(baseOffset: a - ml, extentOffset: b - ml),
+      );
+      return;
+    }
+    _set(
+      '${t.substring(0, a)}$m$inner$m${t.substring(b)}',
+      TextSelection(baseOffset: a + ml, extentOffset: b + ml),
+    );
+  }
+
+  /// Start and end of the lines touched by the selection.
+  (int, int) _lineRange() {
+    final t = _body.text;
+    final sel = _body.selection;
+    final a = sel.isValid ? sel.start : t.length;
+    var b = sel.isValid ? sel.end : t.length;
+    if (b > a && b > 0 && t[b - 1] == '\n') b--;
+    return (_lineStart(t, a), _lineEnd(t, b));
+  }
+
+  void _replaceLines(List<String> lines) {
+    final t = _body.text;
+    final (ls, le) = _lineRange();
+    final block = lines.join('\n');
+    _set(
+      t.substring(0, ls) + block + t.substring(le),
+      TextSelection(baseOffset: ls, extentOffset: ls + block.length),
+    );
+  }
+
+  static final _anyPrefix = RegExp(r'^(#{1,3} |- |\d+\. |\[( |x)\] )');
+
+  void _heading(int level) {
+    final (ls, le) = _lineRange();
+    final lines = _body.text.substring(ls, le).split('\n');
+    final cur = RegExp(r'^(#{1,3}) ').firstMatch(lines.first);
+    final same = cur != null && cur.group(1)!.length == level;
+    _replaceLines([
+      for (final l in lines)
+        (level == 0 || same ? '' : '${'#' * level} ') +
+            l.replaceFirst(RegExp(r'^#{1,3} '), ''),
+    ]);
+  }
+
+  void _list(String kind) {
+    final (ls, le) = _lineRange();
+    final lines = _body.text.substring(ls, le).split('\n');
+    final probe = switch (kind) {
+      'bullet' => RegExp(r'^- '),
+      'number' => RegExp(r'^\d+\. '),
+      _ => RegExp(r'^\[( |x)\] '),
+    };
+    final remove = lines.every((l) => probe.hasMatch(l));
+    var n = 0;
+    _replaceLines([
+      for (final l in lines)
+        () {
+          final plain = l.replaceFirst(_anyPrefix, '');
+          if (remove) return plain;
+          n++;
+          return switch (kind) {
+            'bullet' => '- $plain',
+            'number' => '$n. $plain',
+            _ => '[ ] $plain',
+          };
+        }(),
+    ]);
+  }
+
+  void _table(int rows, int cols) {
+    final t = _body.text;
+    final sel = _body.selection;
+    final at = sel.isValid ? sel.end : t.length;
+    final ls = _lineStart(t, at);
+    final le = _lineEnd(t, at);
+    final lineEmpty = t.substring(ls, le).trim().isEmpty;
+    String row(String cell) => '| ${List.filled(cols, cell).join(' | ')} |';
+    final tbl = [
+      row('col'),
+      row('---'),
+      for (var r = 1; r < rows; r++) row('   '),
+    ].join('\n');
+    final insertAt = lineEmpty ? ls : le;
+    final text = lineEmpty
+        ? t.substring(0, ls) + tbl + t.substring(le)
+        : '${t.substring(0, le)}\n$tbl${t.substring(le)}';
+    final start = insertAt + (lineEmpty ? 0 : 1);
+    _set(
+      text,
+      TextSelection(baseOffset: start + 2, extentOffset: start + 5),
+    );
+  }
+
+  Future<void> _link() async {
+    final t = _body.text;
+    final sel = _body.selection;
+    if (!sel.isValid) return;
+    final a = sel.start, b = sel.end;
+    final ctrl = TextEditingController(text: 'https://');
+    final url = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('link'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: TextInputType.url,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('ok'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (url == null || url.isEmpty || !mounted) return;
+    final label = a == b ? 'link' : t.substring(a, b);
+    final md = '[$label]($url)';
+    _set(
+      t.substring(0, a) + md + t.substring(b),
+      TextSelection(baseOffset: a + 1, extentOffset: a + 1 + label.length),
+    );
+  }
+
+  Widget _toolbar() {
+    Widget btn(IconData icon, String tip, VoidCallback f, {bool on = false}) =>
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          iconSize: 20,
+          tooltip: tip,
+          icon: Icon(icon, color: on ? Palette.green : Palette.text),
+          onPressed: f,
+        );
+
+    Widget menu<T>({
+      required Widget label,
+      required String tip,
+      required List<PopupMenuEntry<T>> items,
+      required void Function(T) onPick,
+    }) =>
+        PopupMenuButton<T>(
+          tooltip: tip,
+          color: Palette.surface,
+          onOpened: () => setState(() => _menuOpen = true),
+          onCanceled: () => setState(() => _menuOpen = false),
+          onSelected: (v) {
+            setState(() => _menuOpen = false);
+            onPick(v);
+          },
+          itemBuilder: (_) => items,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                label,
+                const Icon(Icons.keyboard_arrow_down, size: 16),
+              ],
+            ),
+          ),
+        );
+
+    PopupMenuItem<T> item<T>(T v, IconData? icon, String text) =>
+        PopupMenuItem<T>(
+          value: v,
+          child: Row(
+            children: [
+              if (icon != null) ...[Icon(icon, size: 18), const SizedBox(width: 10)],
+              Text(text),
+            ],
+          ),
+        );
+
+    return Material(
+      color: Palette.surface,
+      child: Container(
+        height: 44,
+        decoration: const BoxDecoration(
+          border: Border(top: BorderSide(color: Palette.border)),
+        ),
+        child: ExcludeFocus(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                menu<int>(
+                  tip: 'heading',
+                  label: const Text(
+                    'H1',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  items: [
+                    item(0, null, 'normal text'),
+                    item(1, null, 'H1  big'),
+                    item(2, null, 'H2  medium'),
+                    item(3, null, 'H3  small'),
+                  ],
+                  onPick: _heading,
+                ),
+                menu<String>(
+                  tip: 'list',
+                  label: const Icon(Icons.format_list_bulleted, size: 20),
+                  items: [
+                    item('bullet', Icons.format_list_bulleted, 'bullet list'),
+                    item('number', Icons.format_list_numbered, 'numbered list'),
+                    item('check', Icons.checklist, 'checklist'),
+                  ],
+                  onPick: _list,
+                ),
+                btn(Icons.format_bold, 'bold', () => _wrap('**')),
+                btn(Icons.format_italic, 'italic', () => _wrap('*')),
+                btn(Icons.strikethrough_s, 'strikethrough', () => _wrap('~~')),
+                btn(Icons.link, 'link', _link),
+                menu<(int, int)>(
+                  tip: 'table',
+                  label: const Icon(Icons.table_chart_outlined, size: 20),
+                  items: [
+                    item((2, 2), null, '2 x 2'),
+                    item((3, 3), null, '3 x 3'),
+                    item((4, 3), null, '4 rows x 3 cols'),
+                    item((5, 4), null, '5 rows x 4 cols'),
+                  ],
+                  onPick: (v) => _table(v.$1, v.$2),
+                ),
+                btn(
+                  Icons.spellcheck,
+                  'autocorrect',
+                  () => setState(() => _spell = !_spell),
+                  on: _spell,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -637,6 +1015,8 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
                 keyboardType: TextInputType.multiline,
                 textInputAction: TextInputAction.newline,
                 expands: true,
+                autocorrect: _spell,
+                enableSuggestions: _spell,
                 maxLines: null,
                 minLines: null,
                 textAlignVertical: TextAlignVertical.top,
@@ -660,6 +1040,7 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
                 ),
               ),
             ),
+            if (_bodyFocus.hasFocus || _menuOpen) _toolbar(),
           ],
         ),
       ),
