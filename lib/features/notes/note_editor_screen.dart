@@ -484,6 +484,7 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
+          titleSpacing: 0,
           title: const Text('~/edit \$'),
           actions: [
             ValueListenableBuilder<UndoHistoryValue>(
@@ -492,11 +493,13 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   IconButton(
+                    visualDensity: VisualDensity.compact,
                     tooltip: 'undo',
                     icon: const Icon(Icons.undo),
                     onPressed: v.canUndo ? _undo.undo : null,
                   ),
                   IconButton(
+                    visualDensity: VisualDensity.compact,
                     tooltip: 'redo',
                     icon: const Icon(Icons.redo),
                     onPressed: v.canRedo ? _undo.redo : null,
@@ -505,6 +508,7 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
               ),
             ),
             IconButton(
+                    visualDensity: VisualDensity.compact,
               tooltip: note.isPinned ? 'unpin' : 'pin',
               icon: Icon(
                 note.isPinned ? Icons.push_pin : Icons.push_pin_outlined,
@@ -512,6 +516,7 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
               onPressed: () => db.setPinned(note.id, !note.isPinned),
             ),
             IconButton(
+                    visualDensity: VisualDensity.compact,
               tooltip: note.isArchived ? 'unarchive' : 'archive',
               icon: Icon(
                 note.isArchived
@@ -529,6 +534,7 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
               },
             ),
             IconButton(
+                    visualDensity: VisualDensity.compact,
               tooltip: 'delete',
               icon: const Icon(Icons.delete_outline),
               onPressed: _confirmDelete,
@@ -647,7 +653,7 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
-                  contentPadding: EdgeInsets.fromLTRB(16, 10, 16, 160),
+                  contentPadding: EdgeInsets.fromLTRB(16, 10, 16, 0),
                 ),
                 onChanged: _onChanged,
                 onTap: _onTap,
