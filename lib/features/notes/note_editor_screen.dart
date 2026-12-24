@@ -392,7 +392,7 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
             SafeArea(
               top: false,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 24, 8),
+                padding: const EdgeInsets.fromLTRB(16, 4, 72, 8),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -425,4 +425,4 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
       ),
     );
   }
-}
+} 

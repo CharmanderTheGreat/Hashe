@@ -10,4 +10,4 @@ enum NoteColor {
   const NoteColor(this.label, this.color);
   final String label;
   final Color color;
-}
+} 

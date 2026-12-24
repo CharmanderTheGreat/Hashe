@@ -1,4 +1,4 @@
-# Doqit
+# Hashe Notepad
 
 > **Do** + **Quick** + **It**
 
@@ -56,7 +56,7 @@ Only the tag and progress bar are colored, not the whole card, to keep notes rea
 ## Project structure (planned)
 
 ```
-doqit/
+Hashe Notepad/
 ├── lib/
 │   ├── main.dart
 │   ├── core/
@@ -87,7 +87,7 @@ doqit/
 
 ```bash
 git clone <repo-url>
-cd doqit
+cd Hashe Notepad
 flutter pub get
 dart run build_runner build --delete-conflicting-outputs
 flutter run

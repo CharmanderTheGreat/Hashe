@@ -20,4 +20,4 @@ final archivedNotesProvider = StreamProvider<List<NoteWithItems>>(
 
 final noteProvider = StreamProvider.family<NoteWithItems?, int>(
   (ref, id) => ref.watch(databaseProvider).watchNote(id),
-);
+); 

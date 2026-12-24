@@ -42,10 +42,18 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(driftDatabase(name: 'doqit'));
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
+        onUpgrade: (m, from, to) async {
+          if (from < 2) {
+            // v2 added Notes.reminderAt. Skip if the column already exists.
+            final cols = await customSelect('PRAGMA table_info(notes)').get();
+            final has = cols.any((r) => r.read<String>('name') == 'reminder_at');
+            if (!has) await m.addColumn(notes, notes.reminderAt);
+          }
+        },
         beforeOpen: (details) async {
           // Kailangan ito para gumana ang cascade delete ng checklist items.
           await customStatement('PRAGMA foreign_keys = ON');
@@ -214,5 +222,106 @@ class AppDatabase extends _$AppDatabase {
       }
       return id;
     });
+  }
+
+  // ---------- Backup ----------
+
+  Future<Map<String, dynamic>> exportData() async {
+    final allNotes = await select(notes).get();
+    final allItems = await (select(checklistItems)
+          ..orderBy([(t) => OrderingTerm.asc(t.position)]))
+        .get();
+    return {
+      'app': 'doqit',
+      'version': 1,
+      'exportedAt': DateTime.now().toIso8601String(),
+      'notes': [
+        for (final n in allNotes)
+          {
+            'title': n.title,
+            'color': n.colorTag.label,
+            'isPinned': n.isPinned,
+            'isArchived': n.isArchived,
+            'reminderAt': n.reminderAt?.toIso8601String(),
+            'createdAt': n.createdAt.toIso8601String(),
+            'updatedAt': n.updatedAt.toIso8601String(),
+            'items': [
+              for (final i in allItems.where((i) => i.noteId == n.id))
+                {'content': i.content, 'isDone': i.isDone},
+            ],
+          },
+      ],
+    };
+  }
+
+  /// Adds the notes from a backup. Notes that already exist (same title and
+  /// created time) are skipped, so importing twice does not duplicate them.
+  Future<({int imported, int skipped})> importData(
+    Map<String, dynamic> data,
+  ) async {
+    final list = data['notes'];
+    if (list is! List) {
+      throw const FormatException('not a Doqit backup');
+    }
+
+    final existing = (await select(notes).get())
+        .map((n) => '${n.title}|${n.createdAt.toIso8601String()}')
+        .toSet();
+
+    var imported = 0;
+    var skipped = 0;
+
+    await transaction(() async {
+      for (final raw in list) {
+        try {
+          final m = raw as Map<String, dynamic>;
+          final title = (m['title'] as String?) ?? '';
+          final createdAt = DateTime.parse(m['createdAt'] as String);
+          final key = '$title|${createdAt.toIso8601String()}';
+          if (existing.contains(key)) {
+            skipped++;
+            continue;
+          }
+          final color = NoteColor.values.firstWhere(
+            (c) => c.label == m['color'],
+            orElse: () => NoteColor.daily,
+          );
+          final reminder = m['reminderAt'] as String?;
+          final id = await into(notes).insert(
+            NotesCompanion.insert(
+              title: Value(title),
+              colorTag: Value(color),
+              isPinned: Value((m['isPinned'] as bool?) ?? false),
+              isArchived: Value((m['isArchived'] as bool?) ?? false),
+              reminderAt:
+                  Value(reminder == null ? null : DateTime.parse(reminder)),
+              createdAt: Value(createdAt),
+              updatedAt: Value(
+                DateTime.tryParse((m['updatedAt'] as String?) ?? '') ??
+                    createdAt,
+              ),
+            ),
+          );
+          final items = (m['items'] as List?) ?? const [];
+          for (var i = 0; i < items.length; i++) {
+            final it = items[i] as Map<String, dynamic>;
+            await into(checklistItems).insert(
+              ChecklistItemsCompanion.insert(
+                noteId: id,
+                content: (it['content'] as String?) ?? '',
+                isDone: Value((it['isDone'] as bool?) ?? false),
+                position: Value(i),
+              ),
+            );
+          }
+          existing.add(key);
+          imported++;
+        } catch (_) {
+          skipped++;
+        }
+      }
+    });
+
+    return (imported: imported, skipped: skipped);
   }
 }

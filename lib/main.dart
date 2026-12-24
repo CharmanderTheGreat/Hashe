@@ -17,10 +17,10 @@ class DoqitApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Doqit',
+      title: 'Hashe Notepad',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       home: const HomeScreen(),
     );
   }
-}
+} 

@@ -43,4 +43,4 @@ class BackupService {
     await NotificationService.instance.syncAll(_db);
     return result;
   }
-}
+} 

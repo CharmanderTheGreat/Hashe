@@ -38,4 +38,4 @@ ThemeData buildTheme() {
     ),
     dividerColor: Palette.border,
   );
-}
+} 

@@ -17,8 +17,6 @@ class NoteCard extends StatelessWidget {
     final total = data.items.length;
     final done = data.doneCount;
     final preview = data.items.take(4).toList();
-    final filled = total == 0 ? 0 : (done / total * 10).round();
-    final bar = '█' * filled + '░' * (10 - filled);
 
     return Material(
       color: Palette.surface,
@@ -79,14 +77,55 @@ class NoteCard extends StatelessWidget {
                 ),
               if (total > 0) ...[
                 const SizedBox(height: 8),
-                Text(
-                  '$bar $done/$total',
-                  style: TextStyle(fontSize: 12, color: color),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _SegmentBar(total: total, done: done, color: color),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '$done/$total',
+                      style: TextStyle(fontSize: 12, color: color),
+                    ),
+                  ],
                 ),
               ],
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// One box per task, always filling the same total width
+/// (more tasks = thinner boxes, fewer tasks = wider boxes).
+class _SegmentBar extends StatelessWidget {
+  const _SegmentBar({
+    required this.total,
+    required this.done,
+    required this.color,
+  });
+
+  final int total;
+  final int done;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final gap = total > 24 ? 1.0 : 3.0;
+    return SizedBox(
+      height: 8,
+      child: Row(
+        children: [
+          for (var i = 0; i < total; i++)
+            Expanded(
+              child: Container(
+                margin: EdgeInsets.only(right: i == total - 1 ? 0 : gap),
+                color: i < done ? color : Palette.border,
+              ),
+            ),
+        ],
       ),
     );
   }
