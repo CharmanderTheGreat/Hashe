@@ -71,6 +71,18 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _listStyleMeta = const VerificationMeta(
+    'listStyle',
+  );
+  @override
+  late final GeneratedColumn<int> listStyle = GeneratedColumn<int>(
+    'list_style',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _reminderAtMeta = const VerificationMeta(
     'reminderAt',
   );
@@ -113,6 +125,7 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
     colorTag,
     isPinned,
     isArchived,
+    listStyle,
     reminderAt,
     createdAt,
     updatedAt,
@@ -148,6 +161,12 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
       context.handle(
         _isArchivedMeta,
         isArchived.isAcceptableOrUnknown(data['is_archived']!, _isArchivedMeta),
+      );
+    }
+    if (data.containsKey('list_style')) {
+      context.handle(
+        _listStyleMeta,
+        listStyle.isAcceptableOrUnknown(data['list_style']!, _listStyleMeta),
       );
     }
     if (data.containsKey('reminder_at')) {
@@ -199,6 +218,10 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
         DriftSqlType.bool,
         data['${effectivePrefix}is_archived'],
       )!,
+      listStyle: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}list_style'],
+      )!,
       reminderAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}reminder_at'],
@@ -229,6 +252,7 @@ class Note extends DataClass implements Insertable<Note> {
   final NoteColor colorTag;
   final bool isPinned;
   final bool isArchived;
+  final int listStyle;
   final DateTime? reminderAt;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -238,6 +262,7 @@ class Note extends DataClass implements Insertable<Note> {
     required this.colorTag,
     required this.isPinned,
     required this.isArchived,
+    required this.listStyle,
     this.reminderAt,
     required this.createdAt,
     required this.updatedAt,
@@ -254,6 +279,7 @@ class Note extends DataClass implements Insertable<Note> {
     }
     map['is_pinned'] = Variable<bool>(isPinned);
     map['is_archived'] = Variable<bool>(isArchived);
+    map['list_style'] = Variable<int>(listStyle);
     if (!nullToAbsent || reminderAt != null) {
       map['reminder_at'] = Variable<DateTime>(reminderAt);
     }
@@ -269,6 +295,7 @@ class Note extends DataClass implements Insertable<Note> {
       colorTag: Value(colorTag),
       isPinned: Value(isPinned),
       isArchived: Value(isArchived),
+      listStyle: Value(listStyle),
       reminderAt: reminderAt == null && nullToAbsent
           ? const Value.absent()
           : Value(reminderAt),
@@ -290,6 +317,7 @@ class Note extends DataClass implements Insertable<Note> {
       ),
       isPinned: serializer.fromJson<bool>(json['isPinned']),
       isArchived: serializer.fromJson<bool>(json['isArchived']),
+      listStyle: serializer.fromJson<int>(json['listStyle']),
       reminderAt: serializer.fromJson<DateTime?>(json['reminderAt']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
@@ -306,6 +334,7 @@ class Note extends DataClass implements Insertable<Note> {
       ),
       'isPinned': serializer.toJson<bool>(isPinned),
       'isArchived': serializer.toJson<bool>(isArchived),
+      'listStyle': serializer.toJson<int>(listStyle),
       'reminderAt': serializer.toJson<DateTime?>(reminderAt),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
@@ -318,6 +347,7 @@ class Note extends DataClass implements Insertable<Note> {
     NoteColor? colorTag,
     bool? isPinned,
     bool? isArchived,
+    int? listStyle,
     Value<DateTime?> reminderAt = const Value.absent(),
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -327,6 +357,7 @@ class Note extends DataClass implements Insertable<Note> {
     colorTag: colorTag ?? this.colorTag,
     isPinned: isPinned ?? this.isPinned,
     isArchived: isArchived ?? this.isArchived,
+    listStyle: listStyle ?? this.listStyle,
     reminderAt: reminderAt.present ? reminderAt.value : this.reminderAt,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
@@ -340,6 +371,7 @@ class Note extends DataClass implements Insertable<Note> {
       isArchived: data.isArchived.present
           ? data.isArchived.value
           : this.isArchived,
+      listStyle: data.listStyle.present ? data.listStyle.value : this.listStyle,
       reminderAt: data.reminderAt.present
           ? data.reminderAt.value
           : this.reminderAt,
@@ -356,6 +388,7 @@ class Note extends DataClass implements Insertable<Note> {
           ..write('colorTag: $colorTag, ')
           ..write('isPinned: $isPinned, ')
           ..write('isArchived: $isArchived, ')
+          ..write('listStyle: $listStyle, ')
           ..write('reminderAt: $reminderAt, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt')
@@ -370,6 +403,7 @@ class Note extends DataClass implements Insertable<Note> {
     colorTag,
     isPinned,
     isArchived,
+    listStyle,
     reminderAt,
     createdAt,
     updatedAt,
@@ -383,6 +417,7 @@ class Note extends DataClass implements Insertable<Note> {
           other.colorTag == this.colorTag &&
           other.isPinned == this.isPinned &&
           other.isArchived == this.isArchived &&
+          other.listStyle == this.listStyle &&
           other.reminderAt == this.reminderAt &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt);
@@ -394,6 +429,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
   final Value<NoteColor> colorTag;
   final Value<bool> isPinned;
   final Value<bool> isArchived;
+  final Value<int> listStyle;
   final Value<DateTime?> reminderAt;
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
@@ -403,6 +439,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     this.colorTag = const Value.absent(),
     this.isPinned = const Value.absent(),
     this.isArchived = const Value.absent(),
+    this.listStyle = const Value.absent(),
     this.reminderAt = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
@@ -413,6 +450,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     this.colorTag = const Value.absent(),
     this.isPinned = const Value.absent(),
     this.isArchived = const Value.absent(),
+    this.listStyle = const Value.absent(),
     this.reminderAt = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
@@ -423,6 +461,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     Expression<int>? colorTag,
     Expression<bool>? isPinned,
     Expression<bool>? isArchived,
+    Expression<int>? listStyle,
     Expression<DateTime>? reminderAt,
     Expression<DateTime>? createdAt,
     Expression<DateTime>? updatedAt,
@@ -433,6 +472,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
       if (colorTag != null) 'color_tag': colorTag,
       if (isPinned != null) 'is_pinned': isPinned,
       if (isArchived != null) 'is_archived': isArchived,
+      if (listStyle != null) 'list_style': listStyle,
       if (reminderAt != null) 'reminder_at': reminderAt,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
@@ -445,6 +485,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     Value<NoteColor>? colorTag,
     Value<bool>? isPinned,
     Value<bool>? isArchived,
+    Value<int>? listStyle,
     Value<DateTime?>? reminderAt,
     Value<DateTime>? createdAt,
     Value<DateTime>? updatedAt,
@@ -455,6 +496,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
       colorTag: colorTag ?? this.colorTag,
       isPinned: isPinned ?? this.isPinned,
       isArchived: isArchived ?? this.isArchived,
+      listStyle: listStyle ?? this.listStyle,
       reminderAt: reminderAt ?? this.reminderAt,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -481,6 +523,9 @@ class NotesCompanion extends UpdateCompanion<Note> {
     if (isArchived.present) {
       map['is_archived'] = Variable<bool>(isArchived.value);
     }
+    if (listStyle.present) {
+      map['list_style'] = Variable<int>(listStyle.value);
+    }
     if (reminderAt.present) {
       map['reminder_at'] = Variable<DateTime>(reminderAt.value);
     }
@@ -501,6 +546,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
           ..write('colorTag: $colorTag, ')
           ..write('isPinned: $isPinned, ')
           ..write('isArchived: $isArchived, ')
+          ..write('listStyle: $listStyle, ')
           ..write('reminderAt: $reminderAt, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt')
@@ -882,6 +928,7 @@ typedef $$NotesTableCreateCompanionBuilder =
       Value<NoteColor> colorTag,
       Value<bool> isPinned,
       Value<bool> isArchived,
+      Value<int> listStyle,
       Value<DateTime?> reminderAt,
       Value<DateTime> createdAt,
       Value<DateTime> updatedAt,
@@ -893,6 +940,7 @@ typedef $$NotesTableUpdateCompanionBuilder =
       Value<NoteColor> colorTag,
       Value<bool> isPinned,
       Value<bool> isArchived,
+      Value<int> listStyle,
       Value<DateTime?> reminderAt,
       Value<DateTime> createdAt,
       Value<DateTime> updatedAt,
@@ -952,6 +1000,11 @@ class $$NotesTableFilterComposer extends Composer<_$AppDatabase, $NotesTable> {
 
   ColumnFilters<bool> get isArchived => $composableBuilder(
     column: $table.isArchived,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get listStyle => $composableBuilder(
+    column: $table.listStyle,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -1030,6 +1083,11 @@ class $$NotesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get listStyle => $composableBuilder(
+    column: $table.listStyle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get reminderAt => $composableBuilder(
     column: $table.reminderAt,
     builder: (column) => ColumnOrderings(column),
@@ -1071,6 +1129,9 @@ class $$NotesTableAnnotationComposer
     column: $table.isArchived,
     builder: (column) => column,
   );
+
+  GeneratedColumn<int> get listStyle =>
+      $composableBuilder(column: $table.listStyle, builder: (column) => column);
 
   GeneratedColumn<DateTime> get reminderAt => $composableBuilder(
     column: $table.reminderAt,
@@ -1142,6 +1203,7 @@ class $$NotesTableTableManager
                 Value<NoteColor> colorTag = const Value.absent(),
                 Value<bool> isPinned = const Value.absent(),
                 Value<bool> isArchived = const Value.absent(),
+                Value<int> listStyle = const Value.absent(),
                 Value<DateTime?> reminderAt = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
@@ -1151,6 +1213,7 @@ class $$NotesTableTableManager
                 colorTag: colorTag,
                 isPinned: isPinned,
                 isArchived: isArchived,
+                listStyle: listStyle,
                 reminderAt: reminderAt,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
@@ -1162,6 +1225,7 @@ class $$NotesTableTableManager
                 Value<NoteColor> colorTag = const Value.absent(),
                 Value<bool> isPinned = const Value.absent(),
                 Value<bool> isArchived = const Value.absent(),
+                Value<int> listStyle = const Value.absent(),
                 Value<DateTime?> reminderAt = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
@@ -1171,6 +1235,7 @@ class $$NotesTableTableManager
                 colorTag: colorTag,
                 isPinned: isPinned,
                 isArchived: isArchived,
+                listStyle: listStyle,
                 reminderAt: reminderAt,
                 createdAt: createdAt,
                 updatedAt: updatedAt,

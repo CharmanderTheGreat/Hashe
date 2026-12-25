@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/notifications/notification_service.dart';
 import '../../core/theme/app_theme.dart';
-import '../../data/note_color.dart';
 import '../../data/providers.dart';
 import 'note_card.dart';
 import 'note_editor_screen.dart';
-import '../../data/templates.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -17,7 +16,33 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _archived = false;
-  NoteColor? _filter;
+  bool _searching = false;
+  String _query = '';
+  final _searchCtrl = TextEditingController();
+  final Set<int> _selected = {};
+
+  bool get _selecting => _selected.isNotEmpty;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _closeSearch() {
+    setState(() {
+      _searching = false;
+      _query = '';
+      _searchCtrl.clear();
+    });
+  }
+
+  bool _matches(NoteWithItems n) {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    if (n.note.title.toLowerCase().contains(q)) return true;
+    return n.items.any((i) => i.content.toLowerCase().contains(q));
+  }
 
   Future<void> _newNote() async {
     final id = await ref.read(databaseProvider).createNote();
@@ -29,55 +54,153 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-    Future<void> _pickTemplate() async {
-    final picked = await showModalBottomSheet<NoteTemplate>(
-      context: context,
-      backgroundColor: Palette.surface,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Text(
-                '~/templates \$',
-                style: TextStyle(
-                  color: Palette.green,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-            for (final tpl in noteTemplates)
-              ListTile(
-                leading: Text(
-                  '#${tpl.color.label}',
-                  style: TextStyle(color: tpl.color.color, fontSize: 12),
-                ),
-                title: Text(tpl.name),
-                subtitle: Text(
-                  '${tpl.items.length} items',
-                  style: const TextStyle(color: Palette.dim, fontSize: 12),
-                ),
-                onTap: () => Navigator.pop(ctx, tpl),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (picked == null || !mounted) return;
-    final id = await ref.read(databaseProvider).createNoteWithItems(
-          title: picked.title,
-          color: picked.color,
-          items: picked.items,
-        );
-    if (!mounted) return;
-    _open(id);
-  }
-
   void _open(int id) {
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => NoteEditorScreen(noteId: id)),
+    );
+  }
+
+  void _toggle(int id) {
+    setState(() {
+      if (!_selected.add(id)) _selected.remove(id);
+    });
+  }
+
+  void _clearSelection() {
+    setState(() => _selected.clear());
+  }
+
+  void _selectAll(List<NoteWithItems> list) {
+    setState(() {
+      _selected
+        ..clear()
+        ..addAll(list.map((n) => n.note.id));
+    });
+  }
+
+  Future<void> _archiveSelected() async {
+    final ids = _selected.toList();
+    final wasArchived = _archived;
+    for (final id in ids) {
+      await NotificationService.instance.cancel(id);
+    }
+    await ref.read(databaseProvider).setArchivedMany(ids, !wasArchived);
+    if (!mounted) return;
+    _clearSelection();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          wasArchived
+              ? 'unarchived ${ids.length}'
+              : 'archived ${ids.length}',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _deleteSelected() async {
+    final ids = _selected.toList();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('delete ${ids.length} note${ids.length == 1 ? '' : 's'}?'),
+        content: const Text('this cannot be undone.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    for (final id in ids) {
+      await NotificationService.instance.cancel(id);
+    }
+    await ref.read(databaseProvider).deleteNotes(ids);
+    if (!mounted) return;
+    _clearSelection();
+  }
+
+  AppBar _normalBar() {
+    if (_searching) {
+      return AppBar(
+        leading: IconButton(
+          tooltip: 'close search',
+          icon: const Icon(Icons.arrow_back),
+          onPressed: _closeSearch,
+        ),
+        title: TextField(
+          controller: _searchCtrl,
+          autofocus: true,
+          style: const TextStyle(fontSize: 16, color: Palette.text),
+          decoration: const InputDecoration(
+            hintText: 'search...',
+            border: InputBorder.none,
+          ),
+          onChanged: (v) => setState(() => _query = v),
+        ),
+        actions: [
+          if (_query.isNotEmpty)
+            IconButton(
+              tooltip: 'clear',
+              icon: const Icon(Icons.close),
+              onPressed: () => setState(() {
+                _query = '';
+                _searchCtrl.clear();
+              }),
+            ),
+        ],
+      );
+    }
+    return AppBar(
+      title: Text(_archived ? '~/archive \$' : '~/notes \$'),
+      actions: [
+        IconButton(
+          tooltip: 'search',
+          icon: const Icon(Icons.search),
+          onPressed: () => setState(() => _searching = true),
+        ),
+        IconButton(
+          tooltip: _archived ? 'notes' : 'archive',
+          icon: Icon(_archived ? Icons.notes : Icons.inventory_2_outlined),
+          onPressed: () => setState(() => _archived = !_archived),
+        ),
+      ],
+    );
+  }
+
+  AppBar _selectionBar(List<NoteWithItems> list) {
+    return AppBar(
+      leading: IconButton(
+        tooltip: 'cancel',
+        icon: const Icon(Icons.close),
+        onPressed: _clearSelection,
+      ),
+      title: Text('${_selected.length} selected'),
+      actions: [
+        IconButton(
+          tooltip: 'select all',
+          icon: const Icon(Icons.select_all),
+          onPressed: () => _selectAll(list),
+        ),
+        IconButton(
+          tooltip: _archived ? 'unarchive' : 'archive',
+          icon: Icon(
+            _archived ? Icons.unarchive_outlined : Icons.archive_outlined,
+          ),
+          onPressed: _archiveSelected,
+        ),
+        IconButton(
+          tooltip: 'delete',
+          icon: const Icon(Icons.delete_outline),
+          onPressed: _deleteSelected,
+        ),
+      ],
     );
   }
 
@@ -85,126 +208,59 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget build(BuildContext context) {
     final notes =
         ref.watch(_archived ? archivedNotesProvider : activeNotesProvider);
+    final current =
+        (notes.value ?? const <NoteWithItems>[]).where(_matches).toList();
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_archived ? '~/archive \$' : '~/notes \$'),
-                actions: [
-          if (!_archived)
-            IconButton(
-              tooltip: 'templates',
-              icon: const Icon(Icons.dashboard_customize_outlined),
-              onPressed: _pickTemplate,
-            ),
-          IconButton(
-            tooltip: _archived ? 'notes' : 'archive',
-            icon: Icon(
-              _archived ? Icons.notes : Icons.inventory_2_outlined,
-            ),
-            onPressed: () => setState(() => _archived = !_archived),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          SizedBox(
-            height: 40,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              children: [
-                _FilterChip(
-                  label: 'all',
-                  color: Palette.green,
-                  selected: _filter == null,
-                  onTap: () => setState(() => _filter = null),
+    return PopScope(
+      canPop: !_selecting && !_searching,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_selecting) {
+          _clearSelection();
+        } else if (_searching) {
+          _closeSearch();
+        }
+      },
+      child: Scaffold(
+        appBar: _selecting ? _selectionBar(current) : _normalBar(),
+        body: notes.when(
+          data: (all) {
+            final list = all.where(_matches).toList();
+            if (list.isEmpty) {
+              return Center(
+                child: Text(
+                  _query.isNotEmpty
+                      ? 'no match'
+                      : (_archived ? 'archive is empty' : 'empty. tap + to add'),
                 ),
-                for (final c in NoteColor.values)
-                  _FilterChip(
-                    label: c.label,
-                    color: c.color,
-                    selected: _filter == c,
-                    onTap: () =>
-                        setState(() => _filter = _filter == c ? null : c),
-                  ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: notes.when(
-              data: (list) {
-                final shown = list
-                    .where((n) => _filter == null || n.note.colorTag == _filter)
-                    .toList();
-                if (shown.isEmpty) {
-                  final msg = _filter != null
-                      ? 'no #${_filter!.label} notes'
-                      : (_archived ? 'archive is empty' : 'empty. tap + to add');
-                  return Center(child: Text(msg));
-                }
-                return ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-                  itemCount: shown.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 10),
-                  itemBuilder: (context, i) => NoteCard(
-                    data: shown[i],
-                    onTap: () => _open(shown[i].note.id),
-                  ),
+              );
+            }
+            return ListView.separated(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+              itemCount: list.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
+              itemBuilder: (context, i) {
+                final id = list[i].note.id;
+                return NoteCard(
+                  data: list[i],
+                  selected: _selected.contains(id),
+                  selectionMode: _selecting,
+                  onTap: () => _selecting ? _toggle(id) : _open(id),
+                  onLongPress: () => _toggle(id),
                 );
               },
-              loading: () => const SizedBox.shrink(),
-              error: (e, _) => Center(child: Text('error: $e')),
-            ),
-          ),
-        ],
+            );
+          },
+          loading: () => const SizedBox.shrink(),
+          error: (e, _) => Center(child: Text('error: $e')),
+        ),
+        floatingActionButton: (_archived || _selecting)
+            ? null
+            : FloatingActionButton(
+                onPressed: _newNote,
+                child: const Icon(Icons.add),
+              ),
       ),
-      floatingActionButton: _archived
-          ? null
-          : FloatingActionButton(
-              onPressed: _newNote,
-              child: const Icon(Icons.add),
-            ),
     );
   }
 }
-
-class _FilterChip extends StatelessWidget {
-  const _FilterChip({
-    required this.label,
-    required this.color,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final Color color;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.only(right: 8),
-        child: GestureDetector(
-          onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: selected ? color : Colors.transparent,
-              border: Border.all(color: color),
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                color: selected ? Palette.bg : color,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-} 

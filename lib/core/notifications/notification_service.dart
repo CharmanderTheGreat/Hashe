@@ -21,6 +21,23 @@ class NotificationService {
   final _plugin = FlutterLocalNotificationsPlugin();
   bool _ready = false;
 
+  /// Set by main(); called with the note id when a reminder is tapped.
+  void Function(int noteId)? onOpenNote;
+
+  void _handleResponse(NotificationResponse r) {
+    final id = int.tryParse(r.payload ?? '');
+    if (id != null) onOpenNote?.call(id);
+  }
+
+  /// If the app was cold-started by tapping a reminder, open that note.
+  Future<void> handleLaunch() async {
+    final details = await _plugin.getNotificationAppLaunchDetails();
+    if (details?.didNotificationLaunchApp ?? false) {
+      final r = details!.notificationResponse;
+      if (r != null) _handleResponse(r);
+    }
+  }
+
   AndroidFlutterLocalNotificationsPlugin? get _android =>
       _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
@@ -32,6 +49,7 @@ class NotificationService {
       settings: const InitializationSettings(
         android: AndroidInitializationSettings('@mipmap/ic_launcher'),
       ),
+      onDidReceiveNotificationResponse: _handleResponse,
     );
     _ready = true;
   }
@@ -62,7 +80,8 @@ class NotificationService {
       await _plugin.zonedSchedule(
         id: noteId,
         title: title.trim().isEmpty ? 'Reminder' : title.trim(),
-        body: 'Tap to open Doqit',
+        body: 'Tap to open the note',
+        payload: '$noteId',
         // Reminder times are stored in the user's local wall-clock time,
         // so the notification must be scheduled in the local timezone.
         scheduledDate: tz.TZDateTime.from(when, tz.local),

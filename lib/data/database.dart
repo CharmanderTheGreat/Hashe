@@ -12,6 +12,8 @@ class Notes extends Table {
       intEnum<NoteColor>().withDefault(const Constant(0))();
   BoolColumn get isPinned => boolean().withDefault(const Constant(false))();
   BoolColumn get isArchived => boolean().withDefault(const Constant(false))();
+  // 0 = checklist, 1 = circle, 2 = dash (see list_style.dart)
+  IntColumn get listStyle => integer().withDefault(const Constant(0))();
   DateTimeColumn get reminderAt => dateTime().nullable()();
   DateTimeColumn get createdAt =>
       dateTime().withDefault(currentDateAndTime)();
@@ -42,16 +44,19 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(driftDatabase(name: 'doqit'));
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onUpgrade: (m, from, to) async {
-          if (from < 2) {
-            // v2 added Notes.reminderAt. Skip if the column already exists.
-            final cols = await customSelect('PRAGMA table_info(notes)').get();
-            final has = cols.any((r) => r.read<String>('name') == 'reminder_at');
-            if (!has) await m.addColumn(notes, notes.reminderAt);
+          final cols = await customSelect('PRAGMA table_info(notes)').get();
+          bool has(String name) =>
+              cols.any((r) => r.read<String>('name') == name);
+          if (from < 2 && !has('reminder_at')) {
+            await m.addColumn(notes, notes.reminderAt);
+          }
+          if (from < 3 && !has('list_style')) {
+            await m.addColumn(notes, notes.listStyle);
           }
         },
         beforeOpen: (details) async {
@@ -124,6 +129,25 @@ class AppDatabase extends _$AppDatabase {
   Future<void> setArchived(int id, bool value) =>
       _updateNote(id, NotesCompanion(isArchived: Value(value)));
 
+  Future<void> setListStyle(int id, int style) =>
+      _updateNote(id, NotesCompanion(listStyle: Value(style)));
+
+  /// Archive / unarchive many notes at once. Archiving also clears reminders.
+  Future<void> setArchivedMany(List<int> ids, bool value) {
+    return (update(notes)..where((t) => t.id.isIn(ids))).write(
+      NotesCompanion(
+        isArchived: Value(value),
+        reminderAt: value
+            ? const Value<DateTime?>(null)
+            : const Value<DateTime?>.absent(),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+  }
+
+  Future<void> deleteNotes(List<int> ids) =>
+      (delete(notes)..where((t) => t.id.isIn(ids))).go();
+
     Future<void> deleteNote(int id) =>
       (delete(notes)..where((t) => t.id.equals(id))).go();
 
@@ -159,19 +183,45 @@ class AppDatabase extends _$AppDatabase {
 
   // ---------- Checklist items ----------
 
-  Future<void> addItem(int noteId, String content) async {
-    final maxPos = checklistItems.position.max();
-    final row = await (selectOnly(checklistItems)
-          ..addColumns([maxPos])
-          ..where(checklistItems.noteId.equals(noteId)))
-        .getSingle();
-    final next = (row.read(maxPos) ?? -1) + 1;
+  Future<void> addItem(int noteId, String content) =>
+      addItems(noteId, [content]);
 
+  /// Adds many items in one transaction (used when pasting multi-line text).
+  Future<void> addItems(int noteId, List<String> contents) async {
+    if (contents.isEmpty) return;
+    await transaction(() async {
+      final maxPos = checklistItems.position.max();
+      final row = await (selectOnly(checklistItems)
+            ..addColumns([maxPos])
+            ..where(checklistItems.noteId.equals(noteId)))
+          .getSingle();
+      var next = (row.read(maxPos) ?? -1) + 1;
+      for (final c in contents) {
+        await into(checklistItems).insert(
+          ChecklistItemsCompanion.insert(
+            noteId: noteId,
+            content: c,
+            position: Value(next++),
+          ),
+        );
+      }
+    });
+    await _updateNote(noteId, const NotesCompanion());
+  }
+
+  /// Puts a deleted item back (used by the undo snackbar).
+  Future<void> restoreItem(
+    int noteId,
+    String content,
+    bool isDone,
+    int position,
+  ) async {
     await into(checklistItems).insert(
       ChecklistItemsCompanion.insert(
         noteId: noteId,
         content: content,
-        position: Value(next),
+        isDone: Value(isDone),
+        position: Value(position),
       ),
     );
     await _updateNote(noteId, const NotesCompanion());
@@ -242,6 +292,7 @@ class AppDatabase extends _$AppDatabase {
             'color': n.colorTag.label,
             'isPinned': n.isPinned,
             'isArchived': n.isArchived,
+            'listStyle': n.listStyle,
             'reminderAt': n.reminderAt?.toIso8601String(),
             'createdAt': n.createdAt.toIso8601String(),
             'updatedAt': n.updatedAt.toIso8601String(),
@@ -261,7 +312,7 @@ class AppDatabase extends _$AppDatabase {
   ) async {
     final list = data['notes'];
     if (list is! List) {
-      throw const FormatException('not a Doqit backup');
+      throw const FormatException('not a Hashe Notepad backup');
     }
 
     final existing = (await select(notes).get())
@@ -293,6 +344,7 @@ class AppDatabase extends _$AppDatabase {
               colorTag: Value(color),
               isPinned: Value((m['isPinned'] as bool?) ?? false),
               isArchived: Value((m['isArchived'] as bool?) ?? false),
+              listStyle: Value((m['listStyle'] as int?) ?? 0),
               reminderAt:
                   Value(reminder == null ? null : DateTime.parse(reminder)),
               createdAt: Value(createdAt),

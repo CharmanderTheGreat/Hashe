@@ -1,8 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/app_theme.dart';
-import '../../data/note_color.dart';
+import '../../data/list_style.dart';
 import '../../core/notifications/notification_service.dart';
 import '../../data/providers.dart';
 
@@ -22,19 +24,60 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
   final _itemFocus = FocusNode();
   bool _loaded = false;
 
+  late final AppDatabase _db;
+  Timer? _titleTimer;
+  String? _pendingTitle;
+
+  // Characters that come along when copying from other note apps.
+  static final _junk = RegExp('[\uFFFC\u200B\u200C\u200D\uFEFF]');
+
+  @override
+  void initState() {
+    super.initState();
+    _db = ref.read(databaseProvider);
+  }
+
+  void _onTitleChanged(String v) {
+    _pendingTitle = v;
+    _titleTimer?.cancel();
+    _titleTimer = Timer(const Duration(milliseconds: 400), _flushTitle);
+  }
+
+  Future<void> _flushTitle() async {
+    _titleTimer?.cancel();
+    final p = _pendingTitle;
+    if (p == null) return;
+    _pendingTitle = null;
+    await _db.setTitle(widget.noteId, p);
+  }
+
   @override
   void dispose() {
+    _titleTimer?.cancel();
+    final p = _pendingTitle;
+    if (p != null) _db.setTitle(widget.noteId, p);
     _title.dispose();
     _itemCtrl.dispose();
     _itemFocus.dispose();
     super.dispose();
   }
 
+  /// One line = one item. Pasting multi-line text (a tree, a list, notes)
+  /// creates one item per line and keeps the indentation.
   Future<void> _addItem() async {
-    final text = _itemCtrl.text.trim();
-    if (text.isEmpty) return;
+    final raw = _itemCtrl.text.replaceAll(_junk, '');
+    final lines = raw
+        .split(RegExp(r'\r\n|\r|\n'))
+        .map((l) => l.trimRight())
+        .where((l) => l.trim().isNotEmpty)
+        .toList();
+    if (lines.isEmpty) {
+      _itemCtrl.clear();
+      return;
+    }
+    final items = lines.length == 1 ? [lines.first.trim()] : lines;
     _itemCtrl.clear();
-    await ref.read(databaseProvider).addItem(widget.noteId, text);
+    await _db.addItems(widget.noteId, items);
     if (mounted) _itemFocus.requestFocus();
   }
 
@@ -91,6 +134,8 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
       ),
     );
         if (ok != true || !mounted) return;
+    _titleTimer?.cancel();
+    _pendingTitle = null;
     await NotificationService.instance.cancel(widget.noteId);
     await ref.read(databaseProvider).deleteNote(widget.noteId);
     if (mounted) Navigator.pop(context);
@@ -167,27 +212,27 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
       _loaded = true;
     }
     final note = data.note;
+    final tracks = ListStyle.tracksDone(note.listStyle);
 
     return PopScope(
-            onPopInvokedWithResult: (didPop, _) {
+      onPopInvokedWithResult: (didPop, _) async {
         if (!didPop) return;
-        db.deleteIfEmpty(widget.noteId).then((deleted) {
-          if (deleted) {
-            NotificationService.instance.cancel(widget.noteId);
-            return;
-          }
-          // Refresh the notification so it shows the latest title.
-          final r = note.reminderAt;
-          if (r != null &&
-              r.isAfter(DateTime.now()) &&
-              note.title.trim().isNotEmpty) {
-            NotificationService.instance.schedule(
-              noteId: note.id,
-              title: note.title,
-              when: r,
-            );
-          }
-        });
+        final titleNow = _title.text.trim();
+        await _flushTitle();
+        final deleted = await db.deleteIfEmpty(widget.noteId);
+        if (deleted) {
+          NotificationService.instance.cancel(widget.noteId);
+          return;
+        }
+        // Refresh the notification so it shows the latest title.
+        final r = note.reminderAt;
+        if (r != null && r.isAfter(DateTime.now()) && titleNow.isNotEmpty) {
+          NotificationService.instance.schedule(
+            noteId: note.id,
+            title: titleNow,
+            when: r,
+          );
+        }
       },
       child: Scaffold(
         appBar: AppBar(
@@ -241,7 +286,7 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
                   hintText: 'title',
                   border: InputBorder.none,
                 ),
-                onChanged: (v) => db.setTitle(note.id, v),
+                onChanged: _onTitleChanged,
                 onSubmitted: (_) => _itemFocus.requestFocus(),
               ),
             ),
@@ -250,26 +295,28 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
               child: Wrap(
                 spacing: 8,
                 children: [
-                  for (final c in NoteColor.values)
+                  for (final st in ListStyle.all)
                     GestureDetector(
-                      onTap: () => db.setColor(note.id, c),
+                      onTap: () => db.setListStyle(note.id, st),
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 10,
                           vertical: 4,
                         ),
                         decoration: BoxDecoration(
-                          color: note.colorTag == c
-                              ? c.color
+                          color: note.listStyle == st
+                              ? Palette.green
                               : Colors.transparent,
-                          border: Border.all(color: c.color),
+                          border: Border.all(color: Palette.green),
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
-                          c.label,
+                          ListStyle.label(st),
                           style: TextStyle(
                             fontSize: 12,
-                            color: note.colorTag == c ? Palette.bg : c.color,
+                            color: note.listStyle == st
+                                ? Palette.bg
+                                : Palette.green,
                           ),
                         ),
                       ),
@@ -336,18 +383,36 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
                       padding: const EdgeInsets.only(right: 16),
                       child: const Icon(Icons.delete_outline),
                     ),
-                    onDismissed: (_) => db.deleteItem(item.id),
+                    onDismissed: (_) {
+                      db.deleteItem(item.id);
+                      final m = ScaffoldMessenger.of(context);
+                      m.clearSnackBars();
+                      m.showSnackBar(
+                        SnackBar(
+                          content: const Text('item deleted'),
+                          action: SnackBarAction(
+                            label: 'undo',
+                            onPressed: () => db.restoreItem(
+                              item.noteId,
+                              item.content,
+                              item.isDone,
+                              item.position,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                     child: Row(
                       children: [
                         InkWell(
-                          onTap: () => db.toggleItem(item),
+                          onTap: tracks ? () => db.toggleItem(item) : null,
                           child: Padding(
                             padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
                             child: Text(
-                              item.isDone ? '[x]' : '[ ]',
+                              ListStyle.marker(note.listStyle, item.isDone),
                               style: TextStyle(
-                                color: item.isDone
-                                    ? note.colorTag.color
+                                color: tracks && item.isDone
+                                    ? Palette.green
                                     : Palette.dim,
                               ),
                             ),
@@ -361,10 +426,10 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
                               child: Text(
                                 item.content,
                                 style: TextStyle(
-                                  color: item.isDone
+                                  color: tracks && item.isDone
                                       ? Palette.dim
                                       : Palette.text,
-                                  decoration: item.isDone
+                                  decoration: tracks && item.isDone
                                       ? TextDecoration.lineThrough
                                       : null,
                                 ),
@@ -413,6 +478,10 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
                           hintText: 'add item...',
                           border: InputBorder.none,
                         ),
+                        onChanged: (v) {
+                          // Pasted multi-line text: split into items right away.
+                          if (v.contains('\n') || v.contains('\r')) _addItem();
+                        },
                         onEditingComplete: _addItem,
                       ),
                     ),

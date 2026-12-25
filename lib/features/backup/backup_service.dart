@@ -20,12 +20,12 @@ class BackupService {
     final json = const JsonEncoder.withIndent('  ').convert(data);
     final dir = await getTemporaryDirectory();
     final stamp = DateTime.now().toIso8601String().substring(0, 10);
-    final file = File('${dir.path}/doqit-backup-$stamp.json');
+    final file = File('${dir.path}/hashe-notepad-backup-$stamp.json');
     await file.writeAsString(json);
     await SharePlus.instance.share(
       ShareParams(
         files: [XFile(file.path, mimeType: 'application/json')],
-        subject: 'Doqit backup',
+        subject: 'Hashe Notepad backup',
       ),
     );
   }
@@ -37,7 +37,7 @@ class BackupService {
     final bytes = await picked.readAsBytes();
     final data = jsonDecode(utf8.decode(bytes));
     if (data is! Map<String, dynamic>) {
-      throw const FormatException('not a Doqit backup');
+      throw const FormatException('not a Hashe Notepad backup');
     }
         final result = await _db.importData(data);
     await NotificationService.instance.syncAll(_db);
