@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/app_theme.dart';
-import '../../data/list_style.dart';
 import '../../core/notifications/notification_service.dart';
 import '../../data/providers.dart';
 
@@ -212,7 +211,6 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
       _loaded = true;
     }
     final note = data.note;
-    final tracks = ListStyle.tracksDone(note.listStyle);
 
     return PopScope(
       onPopInvokedWithResult: (didPop, _) async {
@@ -288,40 +286,6 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
                 ),
                 onChanged: _onTitleChanged,
                 onSubmitted: (_) => _itemFocus.requestFocus(),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Wrap(
-                spacing: 8,
-                children: [
-                  for (final st in ListStyle.all)
-                    GestureDetector(
-                      onTap: () => db.setListStyle(note.id, st),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: note.listStyle == st
-                              ? Palette.green
-                              : Colors.transparent,
-                          border: Border.all(color: Palette.green),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          ListStyle.label(st),
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: note.listStyle == st
-                                ? Palette.bg
-                                : Palette.green,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
               ),
             ),
                         Padding(
@@ -405,13 +369,13 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
                     child: Row(
                       children: [
                         InkWell(
-                          onTap: tracks ? () => db.toggleItem(item) : null,
+                          onTap: () => db.toggleItem(item),
                           child: Padding(
                             padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
                             child: Text(
-                              ListStyle.marker(note.listStyle, item.isDone),
+                              item.isDone ? '[x]' : '[ ]',
                               style: TextStyle(
-                                color: tracks && item.isDone
+                                color: item.isDone
                                     ? Palette.green
                                     : Palette.dim,
                               ),
@@ -426,10 +390,10 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
                               child: Text(
                                 item.content,
                                 style: TextStyle(
-                                  color: tracks && item.isDone
+                                  color: item.isDone
                                       ? Palette.dim
                                       : Palette.text,
-                                  decoration: tracks && item.isDone
+                                  decoration: item.isDone
                                       ? TextDecoration.lineThrough
                                       : null,
                                 ),
