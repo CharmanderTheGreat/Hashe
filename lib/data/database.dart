@@ -27,7 +27,19 @@ class ChecklistItems extends Table {
       integer().references(Notes, #id, onDelete: KeyAction.cascade)();
   TextColumn get content => text()();
   BoolColumn get isDone => boolean().withDefault(const Constant(false))();
+  // true = checklist line ([ ] / [x]); false = plain text line.
+  // Default true so notes made before this column existed stay checklists.
+  BoolColumn get isCheck => boolean().withDefault(const Constant(true))();
   IntColumn get position => integer().withDefault(const Constant(0))();
+}
+
+/// One line of a note, used when saving the whole editor content at once.
+class ItemDraft {
+  const ItemDraft(this.content, {this.isCheck = false, this.isDone = false});
+
+  final String content;
+  final bool isCheck;
+  final bool isDone;
 }
 
 class NoteWithItems {
@@ -36,7 +48,9 @@ class NoteWithItems {
   final Note note;
   final List<ChecklistItem> items;
 
-  int get doneCount => items.where((i) => i.isDone).length;
+  int get checkCount => items.where((i) => i.isCheck).length;
+
+  int get doneCount => items.where((i) => i.isCheck && i.isDone).length;
 }
 
 @DriftDatabase(tables: [Notes, ChecklistItems])
@@ -44,7 +58,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(driftDatabase(name: 'doqit'));
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -57,6 +71,15 @@ class AppDatabase extends _$AppDatabase {
           }
           if (from < 3 && !has('list_style')) {
             await m.addColumn(notes, notes.listStyle);
+          }
+          if (from < 4) {
+            final itemCols =
+                await customSelect('PRAGMA table_info(checklist_items)').get();
+            final hasCheck =
+                itemCols.any((r) => r.read<String>('name') == 'is_check');
+            if (!hasCheck) {
+              await m.addColumn(checklistItems, checklistItems.isCheck);
+            }
           }
         },
         beforeOpen: (details) async {
@@ -183,6 +206,27 @@ class AppDatabase extends _$AppDatabase {
 
   // ---------- Checklist items ----------
 
+  /// Replaces all lines of a note in one transaction (editor autosave).
+  Future<void> replaceItems(int noteId, List<ItemDraft> drafts) async {
+    await transaction(() async {
+      await (delete(checklistItems)..where((t) => t.noteId.equals(noteId)))
+          .go();
+      for (var i = 0; i < drafts.length; i++) {
+        final d = drafts[i];
+        await into(checklistItems).insert(
+          ChecklistItemsCompanion.insert(
+            noteId: noteId,
+            content: d.content,
+            isDone: Value(d.isCheck && d.isDone),
+            isCheck: Value(d.isCheck),
+            position: Value(i),
+          ),
+        );
+      }
+    });
+    await _updateNote(noteId, const NotesCompanion());
+  }
+
   Future<void> addItem(int noteId, String content) =>
       addItems(noteId, [content]);
 
@@ -298,7 +342,7 @@ class AppDatabase extends _$AppDatabase {
             'updatedAt': n.updatedAt.toIso8601String(),
             'items': [
               for (final i in allItems.where((i) => i.noteId == n.id))
-                {'content': i.content, 'isDone': i.isDone},
+                {'content': i.content, 'isDone': i.isDone, 'isCheck': i.isCheck},
             ],
           },
       ],
@@ -362,6 +406,7 @@ class AppDatabase extends _$AppDatabase {
                 noteId: id,
                 content: (it['content'] as String?) ?? '',
                 isDone: Value((it['isDone'] as bool?) ?? false),
+                isCheck: Value((it['isCheck'] as bool?) ?? true),
                 position: Value(i),
               ),
             );

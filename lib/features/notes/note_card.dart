@@ -22,9 +22,11 @@ class NoteCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final note = data.note;
-    final total = data.items.length;
+    final total = data.checkCount;
     final done = data.doneCount;
-    final preview = data.items.take(4).toList();
+    final lines =
+        data.items.where((i) => i.content.trim().isNotEmpty).toList();
+    final preview = lines.take(4).toList();
     const color = Palette.green;
     final showTopRow = note.isPinned || selectionMode;
 
@@ -76,25 +78,27 @@ class NoteCard extends StatelessWidget {
               ),
               if (preview.isNotEmpty) const SizedBox(height: 8),
               ...preview.map((item) {
-                final box = item.isDone ? '[x]' : '[ ]';
+                final ticked = item.isCheck && item.isDone;
+                final text = item.isCheck
+                    ? '${item.isDone ? '[x]' : '[ ]'} ${item.content}'
+                    : item.content;
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 2),
                   child: Text(
-                    '$box ${item.content}',
+                    text,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 13,
-                      color: item.isDone ? Palette.dim : Palette.text,
-                      decoration:
-                          item.isDone ? TextDecoration.lineThrough : null,
+                      color: ticked ? Palette.dim : Palette.text,
+                      decoration: ticked ? TextDecoration.lineThrough : null,
                     ),
                   ),
                 );
               }),
-              if (total > 4)
+              if (lines.length > 4)
                 Text(
-                  '+${total - 4} more',
+                  '+${lines.length - 4} more',
                   style: const TextStyle(fontSize: 12, color: Palette.dim),
                 ),
               if (total > 0) ...[

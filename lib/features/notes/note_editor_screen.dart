@@ -3,9 +3,57 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/theme/app_theme.dart';
 import '../../core/notifications/notification_service.dart';
+import '../../core/theme/app_theme.dart';
 import '../../data/providers.dart';
+
+/// Invisible marker kept at the start of every line's text field. The soft
+/// keyboard sends no key event for Backspace at the start of a line, but
+/// deleting this marker changes the text, so we can detect it.
+const _marker = '\u200B';
+
+class _Line {
+  _Line({String text = '', this.isCheck = false, this.isDone = false})
+      : ctrl = TextEditingController(text: _marker + text),
+        focus = FocusNode(),
+        lastContent = text {
+    ctrl.addListener(_keepCursorAfterMarker);
+  }
+
+  final TextEditingController ctrl;
+  final FocusNode focus;
+  bool isCheck;
+  bool isDone;
+  String lastContent;
+
+  String get content => ctrl.text.replaceAll(_marker, '');
+
+  void _keepCursorAfterMarker() {
+    final sel = ctrl.selection;
+    if (!sel.isValid || ctrl.text.isEmpty) return;
+    if (sel.baseOffset < 1 || sel.extentOffset < 1) {
+      ctrl.selection = TextSelection(
+        baseOffset: sel.baseOffset < 1 ? 1 : sel.baseOffset,
+        extentOffset: sel.extentOffset < 1 ? 1 : sel.extentOffset,
+      );
+    }
+  }
+
+  void setContent(String text, {int? cursor}) {
+    lastContent = text;
+    ctrl.value = TextEditingValue(
+      text: _marker + text,
+      selection: TextSelection.collapsed(
+        offset: _marker.length + (cursor ?? text.length),
+      ),
+    );
+  }
+
+  void dispose() {
+    ctrl.dispose();
+    focus.dispose();
+  }
+}
 
 class NoteEditorScreen extends ConsumerStatefulWidget {
   const NoteEditorScreen({super.key, required this.noteId, this.isNew = false});
@@ -19,22 +67,26 @@ class NoteEditorScreen extends ConsumerStatefulWidget {
 
 class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
   final _title = TextEditingController();
-  final _itemCtrl = TextEditingController();
-  final _itemFocus = FocusNode();
+  final List<_Line> _lines = [];
   bool _loaded = false;
 
   late final AppDatabase _db;
   Timer? _titleTimer;
   String? _pendingTitle;
+  Timer? _saveTimer;
+  bool _dirty = false;
 
   // Characters that come along when copying from other note apps.
   static final _junk = RegExp('[\uFFFC\u200B\u200C\u200D\uFEFF]');
+  static final _newline = RegExp(r'\r\n|\r|\n');
 
   @override
   void initState() {
     super.initState();
     _db = ref.read(databaseProvider);
   }
+
+  // ---------- saving ----------
 
   void _onTitleChanged(String v) {
     _pendingTitle = v;
@@ -50,68 +102,219 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
     await _db.setTitle(widget.noteId, p);
   }
 
+  List<ItemDraft> _drafts() {
+    final out = [
+      for (final l in _lines)
+        ItemDraft(l.content.trimRight(), isCheck: l.isCheck, isDone: l.isDone),
+    ];
+    while (out.isNotEmpty && out.last.content.trim().isEmpty) {
+      out.removeLast();
+    }
+    return out;
+  }
+
+  void _markDirty() {
+    _dirty = true;
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 500), _saveNow);
+  }
+
+  Future<void> _saveNow() async {
+    _saveTimer?.cancel();
+    if (!_dirty) return;
+    _dirty = false;
+    await _db.replaceItems(widget.noteId, _drafts());
+  }
+
+  Future<void> _flushAll() async {
+    // _saveNow reads the text fields synchronously, before its first await.
+    final saving = _saveNow();
+    await Future.wait([_flushTitle(), saving]);
+  }
+
   @override
   void dispose() {
     _titleTimer?.cancel();
+    _saveTimer?.cancel();
     final p = _pendingTitle;
     if (p != null) _db.setTitle(widget.noteId, p);
+    if (_dirty) _db.replaceItems(widget.noteId, _drafts());
     _title.dispose();
-    _itemCtrl.dispose();
-    _itemFocus.dispose();
+    for (final l in _lines) {
+      l.dispose();
+    }
     super.dispose();
   }
 
-  /// One line = one item. Pasting multi-line text (a tree, a list, notes)
-  /// creates one item per line and keeps the indentation.
-  Future<void> _addItem() async {
-    final raw = _itemCtrl.text.replaceAll(_junk, '');
-    final lines = raw
-        .split(RegExp(r'\r\n|\r|\n'))
-        .map((l) => l.trimRight())
-        .where((l) => l.trim().isNotEmpty)
-        .toList();
-    if (lines.isEmpty) {
-      _itemCtrl.clear();
-      return;
-    }
-    final items = lines.length == 1 ? [lines.first.trim()] : lines;
-    _itemCtrl.clear();
-    await _db.addItems(widget.noteId, items);
-    if (mounted) _itemFocus.requestFocus();
+  // ---------- editing lines ----------
+
+  void _focusLater(_Line l) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) l.focus.requestFocus();
+    });
   }
 
-  Future<void> _editItem(ChecklistItem item) async {
-    final ctrl = TextEditingController(text: item.content);
-    final result = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('edit item'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          keyboardType: TextInputType.text,
-          textInputAction: TextInputAction.done,
-          minLines: 1,
-          maxLines: 6,
-          decoration: const InputDecoration(hintText: 'item'),
-          onSubmitted: (v) => Navigator.pop(ctx, v),
+  void _onLineChanged(_Line line, String v) {
+    final i = _lines.indexOf(line);
+    if (i < 0) return;
+
+    // The marker at the start was deleted, nothing else changed:
+    // that is Backspace at the very start of the line.
+    if (!v.contains(_marker) && v == line.lastContent) {
+      _backspaceAtStart(i);
+      return;
+    }
+
+    final content = v.replaceAll(_junk, '');
+    final parts = content.split(_newline);
+    if (parts.length > 1) {
+      _splitLine(i, parts);
+      return;
+    }
+
+    // A single space on an empty line turns it into a checklist line.
+    if (!line.isCheck && content == ' ') {
+      line.isCheck = true;
+      line.isDone = false;
+      line.setContent('');
+      setState(() {});
+      _markDirty();
+      return;
+    }
+
+    if (v != _marker + content) {
+      line.setContent(content); // clean up junk characters
+    } else {
+      line.lastContent = content;
+    }
+    _markDirty();
+  }
+
+  /// Enter (2 parts) or a multi-line paste (more parts): every extra part
+  /// becomes a new line below. New lines keep the checklist mode of the
+  /// line they came from.
+  void _splitLine(int i, List<String> parts) {
+    final line = _lines[i];
+    final isPaste = parts.length > 2;
+
+    line.setContent(parts.first.trimRight());
+
+    final added = <_Line>[];
+    for (final raw in parts.skip(1)) {
+      final text = raw.trimRight();
+      if (isPaste && line.isCheck && text.trim().isEmpty) continue;
+      added.add(_Line(text: text, isCheck: line.isCheck));
+    }
+    if (added.isEmpty) {
+      _markDirty();
+      return;
+    }
+
+    _lines.insertAll(i + 1, added);
+    final last = added.last;
+    if (!isPaste) last.setContent(last.content, cursor: 0);
+    setState(() {});
+    _focusLater(last);
+    _markDirty();
+  }
+
+  void _backspaceAtStart(int i) {
+    final line = _lines[i];
+    final content = line.content;
+
+    if (line.isCheck) {
+      // Turn the checklist off for this line; the text stays.
+      line.isCheck = false;
+      line.isDone = false;
+      line.setContent(content, cursor: 0);
+      setState(() {});
+      _markDirty();
+      return;
+    }
+
+    if (i == 0) {
+      line.setContent(content, cursor: 0);
+      return;
+    }
+
+    // Plain line: join it onto the end of the previous line.
+    final prev = _lines[i - 1];
+    final joint = prev.content.length;
+    prev.setContent(prev.content + content, cursor: joint);
+    _lines.removeAt(i);
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      prev.focus.requestFocus();
+      line.dispose();
+    });
+    _markDirty();
+  }
+
+  void _toggleDone(_Line line) {
+    setState(() => line.isDone = !line.isDone);
+    _markDirty();
+  }
+
+  void _tapBottom() {
+    final last = _lines.last;
+    if (last.content.trim().isNotEmpty) {
+      final n = _Line(isCheck: last.isCheck);
+      setState(() => _lines.add(n));
+      _focusLater(n);
+    } else {
+      last.focus.requestFocus();
+    }
+  }
+
+  Widget _buildLine(_Line l) {
+    final ticked = l.isCheck && l.isDone;
+    return Row(
+      key: ObjectKey(l),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (l.isCheck)
+          InkWell(
+            onTap: () => _toggleDone(l),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+              child: Text(
+                l.isDone ? '[x]' : '[ ]',
+                style: TextStyle(
+                  fontSize: 15,
+                  color: l.isDone ? Palette.green : Palette.dim,
+                ),
+              ),
+            ),
+          )
+        else
+          const SizedBox(width: 16),
+        Expanded(
+          child: TextField(
+            controller: l.ctrl,
+            focusNode: l.focus,
+            keyboardType: TextInputType.multiline,
+            textInputAction: TextInputAction.newline,
+            minLines: 1,
+            maxLines: null,
+            scrollPadding: const EdgeInsets.only(bottom: 120),
+            style: TextStyle(
+              fontSize: 15,
+              color: ticked ? Palette.dim : Palette.text,
+              decoration: ticked ? TextDecoration.lineThrough : null,
+            ),
+            decoration: const InputDecoration(
+              filled: false,
+              isDense: true,
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              contentPadding: EdgeInsets.fromLTRB(0, 10, 16, 10),
+            ),
+            onChanged: (v) => _onLineChanged(l, v),
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, ctrl.text),
-            child: const Text('save'),
-          ),
-        ],
-      ),
+      ],
     );
-    ctrl.dispose();
-    final text = result?.trim() ?? '';
-    if (text.isEmpty || text == item.content) return;
-    await ref.read(databaseProvider).editItem(item.id, text);
   }
 
   Future<void> _confirmDelete() async {
@@ -132,15 +335,17 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
         ],
       ),
     );
-        if (ok != true || !mounted) return;
+    if (ok != true || !mounted) return;
     _titleTimer?.cancel();
+    _saveTimer?.cancel();
     _pendingTitle = null;
+    _dirty = false;
     await NotificationService.instance.cancel(widget.noteId);
     await ref.read(databaseProvider).deleteNote(widget.noteId);
     if (mounted) Navigator.pop(context);
   }
 
-    void _toast(String msg) {
+  void _toast(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
@@ -208,6 +413,12 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
 
     if (!_loaded) {
       _title.text = data.note.title;
+      for (final it in data.items) {
+        _lines.add(
+          _Line(text: it.content, isCheck: it.isCheck, isDone: it.isDone),
+        );
+      }
+      if (_lines.isEmpty) _lines.add(_Line());
       _loaded = true;
     }
     final note = data.note;
@@ -216,7 +427,7 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
       onPopInvokedWithResult: (didPop, _) async {
         if (!didPop) return;
         final titleNow = _title.text.trim();
-        await _flushTitle();
+        await _flushAll();
         final deleted = await db.deleteIfEmpty(widget.noteId);
         if (deleted) {
           NotificationService.instance.cancel(widget.noteId);
@@ -285,7 +496,7 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
                   border: InputBorder.none,
                 ),
                 onChanged: _onTitleChanged,
-                onSubmitted: (_) => _itemFocus.requestFocus(),
+                onSubmitted: (_) => _lines.first.focus.requestFocus(),
               ),
             ),
                         Padding(
@@ -324,133 +535,27 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
             const SizedBox(height: 4),
             const Divider(height: 1),
             Expanded(
-              child: ReorderableListView.builder(
-                buildDefaultDragHandles: false,
-                itemCount: data.items.length,
-                proxyDecorator: (child, index, animation) =>
-                    Material(color: Palette.surface, child: child),
-                onReorder: (oldIndex, newIndex) {
-                  if (newIndex > oldIndex) newIndex -= 1;
-                  final list = [...data.items];
-                  final moved = list.removeAt(oldIndex);
-                  list.insert(newIndex, moved);
-                  db.reorderItems(note.id, list);
+              child: ListView.builder(
+                padding: EdgeInsets.zero,
+                itemCount: _lines.length + 1,
+                findChildIndexCallback: (key) {
+                  if (key is ObjectKey && key.value is _Line) {
+                    final idx = _lines.indexOf(key.value as _Line);
+                    return idx >= 0 ? idx : null;
+                  }
+                  return null;
                 },
                 itemBuilder: (context, i) {
-                  final item = data.items[i];
-                  return Dismissible(
-                    key: ValueKey(item.id),
-                    direction: DismissDirection.endToStart,
-                    background: Container(
-                      color: Palette.danger,
-                      alignment: Alignment.centerRight,
-                      padding: const EdgeInsets.only(right: 16),
-                      child: const Icon(Icons.delete_outline),
-                    ),
-                    onDismissed: (_) {
-                      db.deleteItem(item.id);
-                      final m = ScaffoldMessenger.of(context);
-                      m.clearSnackBars();
-                      m.showSnackBar(
-                        SnackBar(
-                          content: const Text('item deleted'),
-                          action: SnackBarAction(
-                            label: 'undo',
-                            onPressed: () => db.restoreItem(
-                              item.noteId,
-                              item.content,
-                              item.isDone,
-                              item.position,
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                    child: Row(
-                      children: [
-                        InkWell(
-                          onTap: () => db.toggleItem(item),
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-                            child: Text(
-                              item.isDone ? '[x]' : '[ ]',
-                              style: TextStyle(
-                                color: item.isDone
-                                    ? Palette.green
-                                    : Palette.dim,
-                              ),
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          child: InkWell(
-                            onTap: () => _editItem(item),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              child: Text(
-                                item.content,
-                                style: TextStyle(
-                                  color: item.isDone
-                                      ? Palette.dim
-                                      : Palette.text,
-                                  decoration: item.isDone
-                                      ? TextDecoration.lineThrough
-                                      : null,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        ReorderableDragStartListener(
-                          index: i,
-                          child: const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: Icon(
-                              Icons.drag_handle,
-                              size: 18,
-                              color: Palette.dim,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
+                  if (i == _lines.length) {
+                    // Tap the empty space under the text to keep writing.
+                    return GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _tapBottom,
+                      child: const SizedBox(height: 320),
+                    );
+                  }
+                  return _buildLine(_lines[i]);
                 },
-              ),
-            ),
-            SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 72, 8),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Padding(
-                      padding: EdgeInsets.only(top: 14),
-                      child: Text('> ', style: TextStyle(color: Palette.green)),
-                    ),
-                    Expanded(
-                      child: TextField(
-                        controller: _itemCtrl,
-                        focusNode: _itemFocus,
-                        keyboardType: TextInputType.text,
-                        textInputAction: TextInputAction.done,
-                        minLines: 1,
-                        maxLines: 5,
-                        scrollPadding: const EdgeInsets.only(bottom: 80),
-                        decoration: const InputDecoration(
-                          hintText: 'add item...',
-                          border: InputBorder.none,
-                        ),
-                        onChanged: (v) {
-                          // Pasted multi-line text: split into items right away.
-                          if (v.contains('\n') || v.contains('\r')) _addItem();
-                        },
-                        onEditingComplete: _addItem,
-                      ),
-                    ),
-                  ],
-                ),
               ),
             ),
           ],
@@ -458,4 +563,4 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
       ),
     );
   }
-} 
+}
