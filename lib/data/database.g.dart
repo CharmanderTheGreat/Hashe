@@ -610,6 +610,21 @@ class $ChecklistItemsTable extends ChecklistItems
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _isCheckMeta = const VerificationMeta(
+    'isCheck',
+  );
+  @override
+  late final GeneratedColumn<bool> isCheck = GeneratedColumn<bool>(
+    'is_check',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_check" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
   static const VerificationMeta _positionMeta = const VerificationMeta(
     'position',
   );
@@ -623,7 +638,14 @@ class $ChecklistItemsTable extends ChecklistItems
     defaultValue: const Constant(0),
   );
   @override
-  List<GeneratedColumn> get $columns => [id, noteId, content, isDone, position];
+  List<GeneratedColumn> get $columns => [
+    id,
+    noteId,
+    content,
+    isDone,
+    isCheck,
+    position,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -661,6 +683,12 @@ class $ChecklistItemsTable extends ChecklistItems
         isDone.isAcceptableOrUnknown(data['is_done']!, _isDoneMeta),
       );
     }
+    if (data.containsKey('is_check')) {
+      context.handle(
+        _isCheckMeta,
+        isCheck.isAcceptableOrUnknown(data['is_check']!, _isCheckMeta),
+      );
+    }
     if (data.containsKey('position')) {
       context.handle(
         _positionMeta,
@@ -692,6 +720,10 @@ class $ChecklistItemsTable extends ChecklistItems
         DriftSqlType.bool,
         data['${effectivePrefix}is_done'],
       )!,
+      isCheck: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_check'],
+      )!,
       position: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}position'],
@@ -710,12 +742,14 @@ class ChecklistItem extends DataClass implements Insertable<ChecklistItem> {
   final int noteId;
   final String content;
   final bool isDone;
+  final bool isCheck;
   final int position;
   const ChecklistItem({
     required this.id,
     required this.noteId,
     required this.content,
     required this.isDone,
+    required this.isCheck,
     required this.position,
   });
   @override
@@ -725,6 +759,7 @@ class ChecklistItem extends DataClass implements Insertable<ChecklistItem> {
     map['note_id'] = Variable<int>(noteId);
     map['content'] = Variable<String>(content);
     map['is_done'] = Variable<bool>(isDone);
+    map['is_check'] = Variable<bool>(isCheck);
     map['position'] = Variable<int>(position);
     return map;
   }
@@ -735,6 +770,7 @@ class ChecklistItem extends DataClass implements Insertable<ChecklistItem> {
       noteId: Value(noteId),
       content: Value(content),
       isDone: Value(isDone),
+      isCheck: Value(isCheck),
       position: Value(position),
     );
   }
@@ -749,6 +785,7 @@ class ChecklistItem extends DataClass implements Insertable<ChecklistItem> {
       noteId: serializer.fromJson<int>(json['noteId']),
       content: serializer.fromJson<String>(json['content']),
       isDone: serializer.fromJson<bool>(json['isDone']),
+      isCheck: serializer.fromJson<bool>(json['isCheck']),
       position: serializer.fromJson<int>(json['position']),
     );
   }
@@ -760,6 +797,7 @@ class ChecklistItem extends DataClass implements Insertable<ChecklistItem> {
       'noteId': serializer.toJson<int>(noteId),
       'content': serializer.toJson<String>(content),
       'isDone': serializer.toJson<bool>(isDone),
+      'isCheck': serializer.toJson<bool>(isCheck),
       'position': serializer.toJson<int>(position),
     };
   }
@@ -769,12 +807,14 @@ class ChecklistItem extends DataClass implements Insertable<ChecklistItem> {
     int? noteId,
     String? content,
     bool? isDone,
+    bool? isCheck,
     int? position,
   }) => ChecklistItem(
     id: id ?? this.id,
     noteId: noteId ?? this.noteId,
     content: content ?? this.content,
     isDone: isDone ?? this.isDone,
+    isCheck: isCheck ?? this.isCheck,
     position: position ?? this.position,
   );
   ChecklistItem copyWithCompanion(ChecklistItemsCompanion data) {
@@ -783,6 +823,7 @@ class ChecklistItem extends DataClass implements Insertable<ChecklistItem> {
       noteId: data.noteId.present ? data.noteId.value : this.noteId,
       content: data.content.present ? data.content.value : this.content,
       isDone: data.isDone.present ? data.isDone.value : this.isDone,
+      isCheck: data.isCheck.present ? data.isCheck.value : this.isCheck,
       position: data.position.present ? data.position.value : this.position,
     );
   }
@@ -794,13 +835,15 @@ class ChecklistItem extends DataClass implements Insertable<ChecklistItem> {
           ..write('noteId: $noteId, ')
           ..write('content: $content, ')
           ..write('isDone: $isDone, ')
+          ..write('isCheck: $isCheck, ')
           ..write('position: $position')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, noteId, content, isDone, position);
+  int get hashCode =>
+      Object.hash(id, noteId, content, isDone, isCheck, position);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -809,6 +852,7 @@ class ChecklistItem extends DataClass implements Insertable<ChecklistItem> {
           other.noteId == this.noteId &&
           other.content == this.content &&
           other.isDone == this.isDone &&
+          other.isCheck == this.isCheck &&
           other.position == this.position);
 }
 
@@ -817,12 +861,14 @@ class ChecklistItemsCompanion extends UpdateCompanion<ChecklistItem> {
   final Value<int> noteId;
   final Value<String> content;
   final Value<bool> isDone;
+  final Value<bool> isCheck;
   final Value<int> position;
   const ChecklistItemsCompanion({
     this.id = const Value.absent(),
     this.noteId = const Value.absent(),
     this.content = const Value.absent(),
     this.isDone = const Value.absent(),
+    this.isCheck = const Value.absent(),
     this.position = const Value.absent(),
   });
   ChecklistItemsCompanion.insert({
@@ -830,6 +876,7 @@ class ChecklistItemsCompanion extends UpdateCompanion<ChecklistItem> {
     required int noteId,
     required String content,
     this.isDone = const Value.absent(),
+    this.isCheck = const Value.absent(),
     this.position = const Value.absent(),
   }) : noteId = Value(noteId),
        content = Value(content);
@@ -838,6 +885,7 @@ class ChecklistItemsCompanion extends UpdateCompanion<ChecklistItem> {
     Expression<int>? noteId,
     Expression<String>? content,
     Expression<bool>? isDone,
+    Expression<bool>? isCheck,
     Expression<int>? position,
   }) {
     return RawValuesInsertable({
@@ -845,6 +893,7 @@ class ChecklistItemsCompanion extends UpdateCompanion<ChecklistItem> {
       if (noteId != null) 'note_id': noteId,
       if (content != null) 'content': content,
       if (isDone != null) 'is_done': isDone,
+      if (isCheck != null) 'is_check': isCheck,
       if (position != null) 'position': position,
     });
   }
@@ -854,6 +903,7 @@ class ChecklistItemsCompanion extends UpdateCompanion<ChecklistItem> {
     Value<int>? noteId,
     Value<String>? content,
     Value<bool>? isDone,
+    Value<bool>? isCheck,
     Value<int>? position,
   }) {
     return ChecklistItemsCompanion(
@@ -861,6 +911,7 @@ class ChecklistItemsCompanion extends UpdateCompanion<ChecklistItem> {
       noteId: noteId ?? this.noteId,
       content: content ?? this.content,
       isDone: isDone ?? this.isDone,
+      isCheck: isCheck ?? this.isCheck,
       position: position ?? this.position,
     );
   }
@@ -880,6 +931,9 @@ class ChecklistItemsCompanion extends UpdateCompanion<ChecklistItem> {
     if (isDone.present) {
       map['is_done'] = Variable<bool>(isDone.value);
     }
+    if (isCheck.present) {
+      map['is_check'] = Variable<bool>(isCheck.value);
+    }
     if (position.present) {
       map['position'] = Variable<int>(position.value);
     }
@@ -893,6 +947,7 @@ class ChecklistItemsCompanion extends UpdateCompanion<ChecklistItem> {
           ..write('noteId: $noteId, ')
           ..write('content: $content, ')
           ..write('isDone: $isDone, ')
+          ..write('isCheck: $isCheck, ')
           ..write('position: $position')
           ..write(')'))
         .toString();
@@ -1299,6 +1354,7 @@ typedef $$ChecklistItemsTableCreateCompanionBuilder =
       required int noteId,
       required String content,
       Value<bool> isDone,
+      Value<bool> isCheck,
       Value<int> position,
     });
 typedef $$ChecklistItemsTableUpdateCompanionBuilder =
@@ -1307,6 +1363,7 @@ typedef $$ChecklistItemsTableUpdateCompanionBuilder =
       Value<int> noteId,
       Value<String> content,
       Value<bool> isDone,
+      Value<bool> isCheck,
       Value<int> position,
     });
 
@@ -1357,6 +1414,11 @@ class $$ChecklistItemsTableFilterComposer
 
   ColumnFilters<bool> get isDone => $composableBuilder(
     column: $table.isDone,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isCheck => $composableBuilder(
+    column: $table.isCheck,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -1413,6 +1475,11 @@ class $$ChecklistItemsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get isCheck => $composableBuilder(
+    column: $table.isCheck,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get position => $composableBuilder(
     column: $table.position,
     builder: (column) => ColumnOrderings(column),
@@ -1459,6 +1526,9 @@ class $$ChecklistItemsTableAnnotationComposer
 
   GeneratedColumn<bool> get isDone =>
       $composableBuilder(column: $table.isDone, builder: (column) => column);
+
+  GeneratedColumn<bool> get isCheck =>
+      $composableBuilder(column: $table.isCheck, builder: (column) => column);
 
   GeneratedColumn<int> get position =>
       $composableBuilder(column: $table.position, builder: (column) => column);
@@ -1521,12 +1591,14 @@ class $$ChecklistItemsTableTableManager
                 Value<int> noteId = const Value.absent(),
                 Value<String> content = const Value.absent(),
                 Value<bool> isDone = const Value.absent(),
+                Value<bool> isCheck = const Value.absent(),
                 Value<int> position = const Value.absent(),
               }) => ChecklistItemsCompanion(
                 id: id,
                 noteId: noteId,
                 content: content,
                 isDone: isDone,
+                isCheck: isCheck,
                 position: position,
               ),
           createCompanionCallback:
@@ -1535,12 +1607,14 @@ class $$ChecklistItemsTableTableManager
                 required int noteId,
                 required String content,
                 Value<bool> isDone = const Value.absent(),
+                Value<bool> isCheck = const Value.absent(),
                 Value<int> position = const Value.absent(),
               }) => ChecklistItemsCompanion.insert(
                 id: id,
                 noteId: noteId,
                 content: content,
                 isDone: isDone,
+                isCheck: isCheck,
                 position: position,
               ),
           withReferenceMapper: (p0) => p0

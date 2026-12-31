@@ -122,9 +122,9 @@ class NoteCard extends StatelessWidget {
   }
 }
 
-/// Same look as the old text bar (█ done, ░ pending), but one block per
-/// task. The total width stays the same (10 characters at 12 px = 72 px),
-/// so more tasks just means thinner blocks.
+/// One block per task, fixed total width. Done = solid, pending = the same
+/// dotted texture as the old ░ bar. The texture is drawn on a fixed pixel grid,
+/// so it looks identical no matter how many tasks there are.
 class _BlockBar extends StatelessWidget {
   const _BlockBar({required this.total, required this.done});
 
@@ -133,22 +133,44 @@ class _BlockBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const style = TextStyle(fontSize: 12, color: Palette.green);
     return SizedBox(
       width: 72,
-      height: 16,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var i = 0; i < total; i++)
-            Expanded(
-              child: FittedBox(
-                fit: BoxFit.fill,
-                child: Text(i < done ? '█' : '░', style: style),
-              ),
-            ),
-        ],
-      ),
+      height: 14,
+      child: CustomPaint(painter: _BarPainter(total, done)),
     );
   }
+}
+
+class _BarPainter extends CustomPainter {
+  _BarPainter(this.total, this.done);
+
+  final int total;
+  final int done;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (total <= 0) return;
+    final solid = Paint()..color = Palette.green;
+    final dot = Paint()..color = Palette.green.withValues(alpha: 0.55);
+    final w = size.width / total;
+    for (var i = 0; i < total; i++) {
+      final rect = Rect.fromLTWH(i * w, 0, w, size.height);
+      if (i < done) {
+        canvas.drawRect(rect, solid);
+        continue;
+      }
+      canvas.save();
+      canvas.clipRect(rect);
+      for (var y = 0; y < size.height; y += 2) {
+        final off = (y ~/ 2).isEven ? 0.0 : 1.0;
+        for (var x = off; x < size.width; x += 2) {
+          canvas.drawRect(Rect.fromLTWH(x, y.toDouble(), 1, 1), dot);
+        }
+      }
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_BarPainter o) => o.total != total || o.done != done;
 }
