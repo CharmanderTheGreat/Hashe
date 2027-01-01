@@ -276,13 +276,13 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
           InkWell(
             onTap: () => _toggleDone(l),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 3, 8, 3),
+              padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
               child: Text(
                 l.isDone ? '[x]' : '[ ]',
                 style: TextStyle(
                   fontFamily: 'monospace',
                   fontSize: 15,
-                  height: 1.35,
+                  height: 1.15,
                   color: l.isDone ? Palette.green : Palette.dim,
                 ),
               ),
@@ -296,13 +296,19 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
             focusNode: l.focus,
             keyboardType: TextInputType.multiline,
             textInputAction: TextInputAction.newline,
+            strutStyle: const StrutStyle(
+              fontFamily: 'monospace',
+              fontSize: 15,
+              height: 1.15,
+              forceStrutHeight: true,
+            ),
             minLines: 1,
             maxLines: null,
             scrollPadding: const EdgeInsets.only(bottom: 120),
             style: TextStyle(
               fontFamily: 'monospace',
               fontSize: 15,
-              height: 1.35,
+              height: 1.15,
               color: ticked ? Palette.dim : Palette.text,
               decoration: ticked ? TextDecoration.lineThrough : null,
             ),
@@ -312,7 +318,7 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
-              contentPadding: EdgeInsets.fromLTRB(0, 3, 16, 3),
+              contentPadding: EdgeInsets.fromLTRB(0, 0, 16, 0),
             ),
             onChanged: (v) => _onLineChanged(l, v),
           ),
