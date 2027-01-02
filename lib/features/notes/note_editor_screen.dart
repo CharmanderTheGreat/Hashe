@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/notifications/notification_service.dart';
@@ -76,6 +77,14 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
   Timer? _saveTimer;
   bool _dirty = false;
 
+  // Undo / redo: every snapshot is the whole note as one string, one line per
+  // text line: [isCheck][isDone][content].
+  final List<String> _hist = [];
+  int _hi = 0;
+  Timer? _histTimer;
+  bool _restoring = false;
+  bool _allSelected = false;
+
   // Characters that come along when copying from other note apps.
   static final _junk = RegExp('[\uFFFC\u200B\u200C\u200D\uFEFF]');
   static final _newline = RegExp(r'\r\n|\r|\n');
@@ -114,6 +123,7 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
   }
 
   void _markDirty() {
+    _scheduleSnap();
     _dirty = true;
     _saveTimer?.cancel();
     _saveTimer = Timer(const Duration(milliseconds: 500), _saveNow);
@@ -136,6 +146,7 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
   void dispose() {
     _titleTimer?.cancel();
     _saveTimer?.cancel();
+    _histTimer?.cancel();
     final p = _pendingTitle;
     if (p != null) _db.setTitle(widget.noteId, p);
     if (_dirty) _db.replaceItems(widget.noteId, _drafts());
@@ -145,6 +156,113 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
     }
     super.dispose();
   }
+
+  // ---------- undo / redo / select all ----------
+
+  String _sig() => _lines
+      .map((l) => '${l.isCheck ? 1 : 0}${l.isDone ? 1 : 0}${l.content}')
+      .join('\n');
+
+  void _scheduleSnap() {
+    if (_restoring) return;
+    _histTimer?.cancel();
+    _histTimer = Timer(const Duration(milliseconds: 500), _recordSnap);
+  }
+
+  void _recordSnap() {
+    _histTimer?.cancel();
+    if (_hist.isEmpty) return;
+    final s = _sig();
+    if (s == _hist[_hi]) return;
+    _hist.removeRange(_hi + 1, _hist.length);
+    _hist.add(s);
+    if (_hist.length > 100) _hist.removeAt(0);
+    _hi = _hist.length - 1;
+    if (mounted) setState(() {});
+  }
+
+  bool get _canUndo =>
+      _hist.isNotEmpty && (_hi > 0 || _sig() != _hist[_hi]);
+  bool get _canRedo => _hist.isNotEmpty && _hi < _hist.length - 1;
+
+  void _restore(String sig) {
+    final old = List<_Line>.of(_lines);
+    _restoring = true;
+    _lines
+      ..clear()
+      ..addAll(sig.split('\n').map(
+            (p) => _Line(
+              text: p.substring(2),
+              isCheck: p[0] == '1',
+              isDone: p[1] == '1',
+            ),
+          ));
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _allSelected = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final l in old) {
+        l.dispose();
+      }
+    });
+    _restoring = false;
+    _markDirty();
+  }
+
+  void _undo() {
+    _recordSnap();
+    if (_hi == 0) return;
+    _hi--;
+    _restore(_hist[_hi]);
+  }
+
+  void _redo() {
+    if (!_canRedo) return;
+    _hi++;
+    _restore(_hist[_hi]);
+  }
+
+  void _enterSelectAll() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _allSelected = true);
+  }
+
+  String _allText() => _lines
+      .map((l) => l.isCheck
+          ? '[${l.isDone ? 'x' : ' '}] ${l.content}'
+          : l.content)
+      .join('\n');
+
+  Future<void> _copyAll() async {
+    await Clipboard.setData(ClipboardData(text: _allText()));
+    if (!mounted) return;
+    setState(() => _allSelected = false);
+    _toast('copied');
+  }
+
+  void _deleteAll() {
+    _recordSnap();
+    _restore('00');
+  }
+
+  PreferredSizeWidget _selectBar() => AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.close),
+          onPressed: () => setState(() => _allSelected = false),
+        ),
+        title: Text('${_lines.length} lines selected'),
+        actions: [
+          IconButton(
+            tooltip: 'copy',
+            icon: const Icon(Icons.copy),
+            onPressed: _copyAll,
+          ),
+          IconButton(
+            tooltip: 'delete all text',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: _deleteAll,
+          ),
+        ],
+      );
 
   // ---------- editing lines ----------
 
@@ -157,6 +275,7 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
   void _onLineChanged(_Line line, String v) {
     final i = _lines.indexOf(line);
     if (i < 0) return;
+    if (_allSelected) setState(() => _allSelected = false);
 
     // The marker at the start was deleted, nothing else changed:
     // that is Backspace at the very start of the line.
@@ -268,8 +387,10 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
 
   Widget _buildLine(_Line l) {
     final ticked = l.isCheck && l.isDone;
-    return Row(
+    return Container(
       key: ObjectKey(l),
+      color: _allSelected ? Palette.green.withValues(alpha: 0.18) : null,
+      child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (l.isCheck)
@@ -321,9 +442,29 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
               contentPadding: EdgeInsets.fromLTRB(0, 0, 16, 0),
             ),
             onChanged: (v) => _onLineChanged(l, v),
+            onTap: () {
+              if (_allSelected) setState(() => _allSelected = false);
+            },
+            contextMenuBuilder: (ctx, state) {
+              final items = state.contextMenuButtonItems.map((b) {
+                if (b.type != ContextMenuButtonType.selectAll) return b;
+                return ContextMenuButtonItem(
+                  type: ContextMenuButtonType.selectAll,
+                  onPressed: () {
+                    state.hideToolbar();
+                    _enterSelectAll();
+                  },
+                );
+              }).toList();
+              return AdaptiveTextSelectionToolbar.buttonItems(
+                anchors: state.contextMenuAnchors,
+                buttonItems: items,
+              );
+            },
           ),
         ),
       ],
+    ),
     );
   }
 
@@ -430,12 +571,18 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
       }
       if (_lines.isEmpty) _lines.add(_Line());
       _loaded = true;
+      _hist.add(_sig());
+      _hi = 0;
     }
     final note = data.note;
 
     return PopScope(
+      canPop: !_allSelected,
       onPopInvokedWithResult: (didPop, _) async {
-        if (!didPop) return;
+        if (!didPop) {
+          if (_allSelected) setState(() => _allSelected = false);
+          return;
+        }
         final titleNow = _title.text.trim();
         await _flushAll();
         final deleted = await db.deleteIfEmpty(widget.noteId);
@@ -454,9 +601,19 @@ class _NoteEditorScreenState extends ConsumerState<NoteEditorScreen> {
         }
       },
       child: Scaffold(
-        appBar: AppBar(
+        appBar: _allSelected ? _selectBar() : AppBar(
           title: const Text('~/edit \$'),
           actions: [
+            IconButton(
+              tooltip: 'undo',
+              icon: const Icon(Icons.undo),
+              onPressed: _canUndo ? _undo : null,
+            ),
+            IconButton(
+              tooltip: 'redo',
+              icon: const Icon(Icons.redo),
+              onPressed: _canRedo ? _redo : null,
+            ),
             IconButton(
               tooltip: note.isPinned ? 'unpin' : 'pin',
               icon: Icon(
